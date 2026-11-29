@@ -481,7 +481,7 @@ export async function voiceRoutes(app: FastifyInstance) {
   // ─── Geração de áudio ───
 
   const GEN_INCLUDE = { profile: { select: { name: true } } } as const;
-  const SAMPLE_TEXT = 'Olá! Esta é uma amostra da minha voz. Espero que você goste.';
+  const SAMPLE_TEXT = 'Oi, tudo bem? Essa é uma amostra da minha voz. Espero que você goste, viu?';
 
   const enqueue = async (generationId: string, attempt = 0) => {
     if (!app.voiceQueue)

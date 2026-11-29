@@ -277,3 +277,56 @@ describe('download de áudio e mídia', () => {
     expect(r.statusCode).toBe(401);
   });
 });
+
+describe('áudio gerado no Laboratório de Vozes', () => {
+  async function generated() {
+    const key = 'voices/gen/lab-test.wav';
+    await storage.put(key, audio('lab.wav', []));
+    return prisma.voiceGeneration.create({
+      data: {
+        name: 'Boas-vindas',
+        modelId: 'google/gemini-3.8-flash-tts',
+        status: 'DONE',
+        storageKey: key,
+        mimeType: 'audio/wav',
+        format: 'wav',
+        seconds: 2,
+      },
+    });
+  }
+  const prepare = (id: string) =>
+    app.inject({ method: 'POST', url: `/voice/generations/${id}/media`, headers: authed(s, true) });
+
+  it('é enviado pela Central como mensagem de voz, uma única vez', async () => {
+    const g = await generated();
+    const media = (await prepare(g.id)).json().media;
+    const r = await send({ mediaId: media.id });
+    expect(r.statusCode).toBe(202);
+    expect(r.json().message).toMatchObject({ type: 'audio', hasMedia: true });
+    const m = await prisma.message.findUniqueOrThrow({ where: { id: r.json().message.id } });
+    expect(m).toMatchObject({ mediaMime: 'audio/ogg; codecs=opus', type: 'audio' });
+    expect((await send({ mediaId: media.id })).statusCode).toBe(409);
+    // preparar de novo gera uma mídia nova (a anterior já foi usada)
+    const next = (await prepare(g.id)).json().media;
+    expect(next.id).not.toBe(media.id);
+    expect((await send({ mediaId: next.id })).statusCode).toBe(202);
+  });
+
+  it('pode ser usado numa campanha', async () => {
+    const g = await generated();
+    const media = (await prepare(g.id)).json().media;
+    const r = await app.inject({
+      method: 'POST',
+      url: '/campaigns',
+      headers: authed(s, true),
+      payload: {
+        name: 'Com áudio gerado',
+        body: '',
+        voiceId: media.id,
+        accounts: [{ accountId: A, tagIds: [] }],
+      },
+    });
+    expect(r.statusCode).toBe(201);
+    expect(r.json().campaign.voice).toMatchObject({ id: media.id });
+  });
+});

@@ -11,6 +11,7 @@ const TABS = [
   { href: '/ai/entregaveis', label: 'Entregáveis' },
   { href: '/ai/atendimentos', label: 'Atendimentos' },
   { href: '/ai/laboratorio', label: 'Laboratório' },
+  { href: '/ai/vozes', label: 'Laboratório de Vozes' },
   { href: '/ai/metricas', label: 'Métricas' },
   { href: '/ai/saude', label: 'Saúde' },
   { href: '/ai/configuracoes', label: 'Configurações' },

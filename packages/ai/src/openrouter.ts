@@ -4,6 +4,8 @@
  * A chave NUNCA aparece em mensagens de erro nem em logs.
  */
 
+import { parseSpeechModels, type SpeechFormat, type SpeechModel } from './speech';
+
 export type OpenRouterErrorCode =
   | 'INVALID_KEY'
   | 'NO_CREDITS'
@@ -65,6 +67,24 @@ export interface ModelInfo {
   supportsImages: boolean | null;
   /** O provedor principal aplica moderação de conteúdo. `null` quando não informado. */
   isModerated: boolean | null;
+}
+
+export interface SpeechRequest {
+  model: string;
+  input: string;
+  format: SpeechFormat;
+  voice?: string | null;
+  instructions?: string | null;
+  speed?: number;
+  /** Referências de áudio para clonagem (base64 + tipo). */
+  references?: { base64: string; mimeType: string; transcript?: string | null }[];
+}
+
+export interface SpeechResult {
+  audio: Buffer;
+  contentType: string;
+  generationId: string | null;
+  latencyMs: number;
 }
 
 export interface KeyInfo {
@@ -150,28 +170,34 @@ export class OpenRouterClient {
     this.timeoutMs = o.timeoutMs ?? 60_000;
   }
 
-  private async request<T>(
+  private async rawFetch(
     path: string,
-    init: { method?: string; body?: unknown } = {},
-  ): Promise<T> {
-    let res: Response;
+    init: { method?: string; body?: unknown; timeoutMs?: number } = {},
+  ): Promise<Response> {
     try {
-      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      return await this.fetchImpl(`${this.baseUrl}${path}`, {
         method: init.method ?? 'GET',
         headers: {
-          authorization: `Bearer ${this.o.apiKey}`,
+          ...(this.o.apiKey && { authorization: `Bearer ${this.o.apiKey}` }),
           'content-type': 'application/json',
           'x-title': this.o.appName ?? 'MultiZap CRM',
           ...(this.o.appUrl && { 'http-referer': this.o.appUrl }),
         },
         ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(init.timeoutMs ?? this.timeoutMs),
       });
     } catch (err) {
       if ((err as Error).name === 'TimeoutError' || (err as Error).name === 'AbortError')
         throw new OpenRouterError('A OpenRouter demorou demais para responder.', 'TIMEOUT');
       throw new OpenRouterError('Não foi possível conectar à OpenRouter.', 'NETWORK');
     }
+  }
+
+  private async request<T>(
+    path: string,
+    init: { method?: string; body?: unknown } = {},
+  ): Promise<T> {
+    const res = await this.rawFetch(path, init);
     const text = await res.text();
     let body: unknown = text;
     try {
@@ -221,6 +247,71 @@ export class OpenRouterClient {
         };
       })
       .sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /** Catálogo de modelos de fala com as capacidades de cada um. */
+  async speechModels(): Promise<SpeechModel[]> {
+    return parseSpeechModels(await this.request('/audio/speech/models'));
+  }
+
+  /**
+   * Gera fala (POST /audio/speech). A resposta é áudio bruto; o identificador da geração vem no
+   * cabeçalho X-Generation-Id. `input_references` só é enviado quando há referências (clonagem).
+   */
+  async speech(req: SpeechRequest): Promise<SpeechResult> {
+    const started = Date.now();
+    const res = await this.rawFetch('/audio/speech', {
+      method: 'POST',
+      timeoutMs: 180_000,
+      body: {
+        model: req.model,
+        input: req.input,
+        response_format: req.format,
+        ...(req.voice && { voice: req.voice }),
+        ...(req.instructions && { instructions: req.instructions }),
+        ...(req.speed !== undefined && req.speed !== 1 && { speed: req.speed }),
+        ...(req.references?.length && {
+          input_references: req.references.flatMap((r) => [
+            { type: 'input_audio', input_audio: { data: `data:${r.mimeType};base64,${r.base64}` } },
+            ...(r.transcript ? [{ type: 'text', text: r.transcript }] : []),
+          ]),
+        }),
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      let body: unknown = text;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        /* corpo não-JSON */
+      }
+      throw errorFrom(res.status, body, this.o.apiKey);
+    }
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('json'))
+      throw new OpenRouterError('A OpenRouter não devolveu áudio.', 'PROVIDER_ERROR', res.status);
+    const audio = Buffer.from(await res.arrayBuffer());
+    if (!audio.length)
+      throw new OpenRouterError(
+        'A OpenRouter devolveu um áudio vazio.',
+        'PROVIDER_ERROR',
+        res.status,
+      );
+    return {
+      audio,
+      contentType,
+      generationId: res.headers.get('x-generation-id'),
+      latencyMs: Date.now() - started,
+    };
+  }
+
+  /** Custo real de uma geração (GET /generation?id=). Pode demorar alguns segundos para existir. */
+  async generationCost(id: string): Promise<number | null> {
+    const r = await this.request<{ data?: { total_cost?: unknown } }>(
+      `/generation?id=${encodeURIComponent(id)}`,
+    );
+    return num(r.data?.total_cost);
   }
 
   async chat(req: ChatRequest): Promise<ChatResult> {

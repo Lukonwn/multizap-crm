@@ -6,6 +6,7 @@ import { GatewayClient } from './lib/gateway';
 import {
   CampaignQueue,
   GeneratorQueue,
+  VoiceQueue,
   ImportQueue,
   KnowledgeQueue,
   SystemQueues,
@@ -33,6 +34,7 @@ const knowledgeQueue = config.redisUrl
 const generatorQueue = config.redisUrl
   ? new GeneratorQueue(config.redisUrl, config.queuePrefix)
   : null;
+const voiceQueue = config.redisUrl ? new VoiceQueue(config.redisUrl, config.queuePrefix) : null;
 const campaignQueue = config.redisUrl
   ? new CampaignQueue(config.redisUrl, config.queuePrefix)
   : null;
@@ -49,6 +51,7 @@ const app = await buildApp({
   toolQueue,
   knowledgeQueue,
   generatorQueue,
+  voiceQueue,
   campaignQueue,
   systemQueues,
   cipher,
@@ -67,6 +70,7 @@ const shutdown = async (signal: string) => {
   await toolQueue?.close();
   await knowledgeQueue?.close();
   await generatorQueue?.close();
+  await voiceQueue?.close();
   await campaignQueue?.close();
   await systemQueues?.close();
   await prisma.$disconnect();

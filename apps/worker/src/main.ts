@@ -3,6 +3,8 @@ import { Worker, type Job } from 'bullmq';
 import { getPrisma } from '@multizap/database';
 import {
   AI_GENERATOR_QUEUE,
+  VOICE_QUEUE,
+  type VoiceJob,
   AI_KNOWLEDGE_QUEUE,
   AI_QUEUE,
   GATEWAY_QUEUE,
@@ -32,6 +34,7 @@ import { MetricsRollup } from './metrics/rollup';
 import { AiResponder } from './ai/responder';
 import { KnowledgeProcessor } from './ai/knowledge/processor';
 import { GeneratorProcessor } from './ai/generator/processor';
+import { VoiceGenerator } from './voice/generator';
 import {
   assertTimezone,
   isOperationsPaused,
@@ -198,6 +201,26 @@ const generatorWorker = new Worker<AiGeneratorJob>(
 );
 generatorWorker.on('failed', (job, err) => {
   log('Gerador de Persona falhou', { generationId: job?.data.generationId, err: err.message });
+});
+
+// Laboratório de Vozes: gera a fala com a OpenRouter e guarda o áudio no bucket.
+const voiceGenerator = new VoiceGenerator({
+  prisma,
+  storage,
+  cipher: aiCipher,
+  appUrl: process.env.WEB_ORIGIN,
+  log,
+});
+const voiceWorker = new Worker<VoiceJob>(
+  VOICE_QUEUE,
+  async (job) => {
+    log('Geração de voz', { generationId: job.data.generationId });
+    await voiceGenerator.process(job.data.generationId);
+  },
+  { connection: redis.duplicate(), prefix, concurrency: 2 },
+);
+voiceWorker.on('failed', (job, err) => {
+  log('Geração de voz falhou', { generationId: job?.data.generationId, err: err.message });
 });
 
 const preparer = new CampaignPreparer(prisma, log);
@@ -443,6 +466,7 @@ onShutdown(async () => {
     aiWorker.close(),
     knowledgeWorker.close(),
     generatorWorker.close(),
+    voiceWorker.close(),
     gatewayQueue.close(),
     campaignQueue.close(),
   ]);

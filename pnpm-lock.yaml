@@ -233,6 +233,9 @@ importers:
       '@multizap/files':
         specifier: workspace:*
         version: link:../../packages/files
+      '@multizap/media':
+        specifier: workspace:*
+        version: link:../../packages/media
       '@multizap/shared':
         specifier: workspace:*
         version: link:../../packages/shared

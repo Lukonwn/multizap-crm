@@ -1,7 +1,8 @@
 # multizap-worker — build a partir da raiz do repositório (contexto = monorepo)
 FROM node:22-slim
+# ffmpeg: monta e converte o áudio gerado no Laboratório de Vozes (respostas de agentes em áudio).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && apt-get install -y --no-install-recommends openssl ca-certificates ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@10.28.0
 WORKDIR /app

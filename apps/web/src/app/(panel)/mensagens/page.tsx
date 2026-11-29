@@ -33,6 +33,7 @@ import { Alert, Badge, Button, EmptyState, Input, Select, Spinner, cn } from '@m
 import { Avatar } from '@/components/inbox/avatar';
 import { AttachButtons, AttachPreview, useMediaAttach } from '@/components/media/media-attach';
 import { formatDuration } from '@/lib/media';
+import { GeneratedAudioPicker } from '@/components/voice/audio-picker';
 import { NewChatModal } from '@/components/inbox/new-chat-modal';
 import { api } from '@/lib/api';
 import { useAccounts } from '@/lib/accounts';
@@ -297,6 +298,7 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attach = useMediaAttach(['image', 'voice']);
+  const [audioLib, setAudioLib] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const count = messages.data?.items.length ?? 0;
 
@@ -405,6 +407,12 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
             {attach.error}
           </Alert>
         )}
+        {audioLib && (
+          <GeneratedAudioPicker
+            onPick={(m) => attach.adopt(m)}
+            onClose={() => setAudioLib(false)}
+          />
+        )}
         {!reply.allowed ? (
           <p className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2.5 text-xs text-muted">
             <Info className="h-4 w-4 shrink-0" /> {reply.reason}
@@ -415,6 +423,7 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
               kinds={['image', 'voice']}
               disabled={sending || attach.busy}
               onPick={(f, k) => void attach.pick(f, k)}
+              onLibrary={() => setAudioLib(true)}
             />
             <textarea
               value={text}

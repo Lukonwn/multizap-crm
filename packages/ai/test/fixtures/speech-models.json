@@ -1,0 +1,286 @@
+{
+  "data": [
+    {
+      "id": "qwen/qwen3-tts-1.7b",
+      "name": "Qwen: Qwen3 TTS 1.7B",
+      "description": "Qwen3 TTS is a multilingual text-to-speech model from Alibaba's Qwen team. It converts text to speech across 10 language",
+      "created": 1795146153,
+      "input_modalities": [
+        {
+          "type": "text"
+        },
+        {
+          "type": "audio",
+          "supported_inputs": {
+            "references": {
+              "type": "integer",
+              "min": 1,
+              "max": 1
+            }
+          }
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": ["vivian", "serena", "uncle_fu", "dylan", "eric", "ryan"],
+              "references": "excluded"
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["mp3", "pcm"]
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    },
+    {
+      "id": "heygen/heygen-voice-1",
+      "name": "HeyGen: HeyGen Voice",
+      "description": "HeyGen Voice is a text-to-speech model from HeyGen. It comes with 10 default voices, or bring your own HeyGen key to use",
+      "created": 1791929559,
+      "input_modalities": [
+        {
+          "type": "text"
+        },
+        {
+          "type": "audio",
+          "supported_inputs": {
+            "references": {
+              "type": "integer",
+              "min": 1,
+              "max": 1
+            }
+          }
+        },
+        {
+          "type": "image",
+          "supported_inputs": {
+            "references": {
+              "type": "integer",
+              "min": 1,
+              "max": 1
+            },
+            "audio": "required"
+          }
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": ["nadine", "tabitha", "bram", "gareth", "noelle", "meredith"],
+              "references": "excluded"
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["pcm"]
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    },
+    {
+      "id": "elevenlabs/eleven-v3",
+      "name": "ElevenLabs: Eleven v3",
+      "description": "Eleven v3 is a text-to-speech model from ElevenLabs. It produces emotionally rich, highly expressive speech with inline ",
+      "created": 1791386272,
+      "input_modalities": [
+        {
+          "type": "text"
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": ["george", "sarah", "adam", "alice", "bella", "bill"]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["mp3", "pcm"]
+            },
+            "speed": {
+              "type": "range",
+              "min": 0.7,
+              "max": 1.2
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    },
+    {
+      "id": "bytedance-seed/seed-audio-1-0",
+      "name": "ByteDance Seed: Seed Audio 1.0",
+      "description": "Seed Audio 1.0 is ByteDance Seed's non-streaming audio generation model. It produces speech and other audio from a natur",
+      "created": 1790372476,
+      "input_modalities": [
+        {
+          "type": "text"
+        },
+        {
+          "type": "audio",
+          "supported_inputs": {
+            "references": {
+              "type": "integer",
+              "min": 1,
+              "max": 3
+            }
+          }
+        },
+        {
+          "type": "image",
+          "supported_inputs": {
+            "references": {
+              "type": "integer",
+              "min": 1,
+              "max": 1
+            },
+            "audio": "excluded"
+          }
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "unknown",
+              "references": "excluded"
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["mp3", "pcm"]
+            },
+            "speed": {
+              "type": "range",
+              "min": 0.5,
+              "max": 2
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    },
+    {
+      "id": "google/gemini-3.8-flash-tts",
+      "name": "Google: Gemini 3.8 Flash TTS",
+      "description": "Gemini 3.8 Flash TTS is a text-to-speech model from Google and the successor to [Gemini 3.1 Flash TTS Preview](https://o",
+      "created": 1790200266,
+      "input_modalities": [
+        {
+          "type": "text",
+          "turns": "optional"
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": ["Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda"]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["pcm", "wav"]
+            },
+            "instructions": {
+              "type": "unknown"
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    },
+    {
+      "id": "fish-audio/s2.1-pro",
+      "name": "Fish Audio: S2.1 Pro",
+      "description": "S2.1 Pro is a production-oriented text-to-speech model from Fish Audio. It is suited for multilingual voice applications",
+      "created": 1785353732,
+      "input_modalities": [
+        {
+          "type": "text",
+          "turns": "optional"
+        },
+        {
+          "type": "audio",
+          "supported_inputs": {
+            "references": {
+              "type": "integer",
+              "min": 1,
+              "max": 1
+            }
+          }
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "unknown"
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["mp3", "pcm"]
+            },
+            "speed": {
+              "type": "range",
+              "min": 0.5,
+              "max": 2
+            },
+            "instructions": {
+              "type": "unknown"
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    },
+    {
+      "id": "mistralai/voxtral-mini-tts-2603",
+      "name": "Mistral: Voxtral Mini TTS",
+      "description": "Voxtral Mini TTS is Mistral's text-to-speech model featuring zero-shot voice cloning and multilingual support. It conver",
+      "created": 1776571337,
+      "input_modalities": [
+        {
+          "type": "text"
+        }
+      ],
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "en_paul_sad",
+                "en_paul_neutral",
+                "en_paul_happy",
+                "en_paul_frustrated",
+                "en_paul_excited",
+                "en_paul_confident"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": ["mp3", "pcm"]
+            }
+          }
+        }
+      ],
+      "endpoints": []
+    }
+  ]
+}

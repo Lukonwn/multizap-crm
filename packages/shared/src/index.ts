@@ -17,3 +17,4 @@ export * from './inbox';
 export * from './reports';
 export * from './system';
 export * from './ai';
+export * from './voice';

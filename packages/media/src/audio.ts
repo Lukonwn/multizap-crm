@@ -60,6 +60,11 @@ function run(
   });
 }
 
+/** Executa o ffmpeg (nome fixo, sem shell) com tempo limite; `stdout` devolve a saída. */
+export function runFfmpeg(args: string[], timeoutMs: number, stdout = false): Promise<Buffer> {
+  return run('ffmpeg', args, timeoutMs, stdout ? 'stdout' : 'none');
+}
+
 /** Reduz amostras PCM s16le a N barras 0–100 (pico por janela, normalizado). */
 export function waveformFromPcm(pcm: Buffer, bars = WAVEFORM_SAMPLES): number[] {
   const n = Math.floor(pcm.length / 2);

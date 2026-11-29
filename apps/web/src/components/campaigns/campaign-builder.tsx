@@ -32,6 +32,7 @@ import { formatNumber } from '@/lib/format';
 import { AUDIO_ACCEPT, formatDuration } from '@/lib/media';
 import { MessagePreview } from '../assets/message-preview';
 import { AttachPreview, useMediaAttach } from '../media/media-attach';
+import { GeneratedAudioPicker } from '../voice/audio-picker';
 import { TagPicker } from '../contacts/tags';
 import { AssetPicker } from './asset-picker';
 
@@ -77,6 +78,7 @@ export function CampaignBuilder({ campaign }: { campaign?: CampaignDTO }) {
   );
   const voiceAttach = useMediaAttach(['voice']);
   const voiceInput = useRef<HTMLInputElement>(null);
+  const [audioLib, setAudioLib] = useState(false);
   // Voz já salva na campanha (mantida até remover ou substituir).
   const [savedVoice, setSavedVoice] = useState(campaign?.voice ?? null);
   const voiceId = voiceAttach.media?.id ?? savedVoice?.id ?? null;
@@ -289,14 +291,28 @@ export function CampaignBuilder({ campaign }: { campaign?: CampaignDTO }) {
                   />
                 </div>
               ) : (
-                <Button variant="secondary" onClick={() => voiceInput.current?.click()}>
-                  <Mic className="h-4 w-4" aria-hidden /> Enviar áudio (MP3, M4A, WAV, OGG…)
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" onClick={() => voiceInput.current?.click()}>
+                    <Mic className="h-4 w-4" aria-hidden /> Enviar áudio (MP3, M4A, WAV, OGG…)
+                  </Button>
+                  <Button variant="secondary" onClick={() => setAudioLib(true)}>
+                    Biblioteca de áudios
+                  </Button>
+                </div>
               )}
               {voiceAttach.error && (
                 <p role="alert" className="mt-1.5 text-xs text-danger">
                   {voiceAttach.error}
                 </p>
+              )}
+              {audioLib && (
+                <GeneratedAudioPicker
+                  onPick={(m) => {
+                    setSavedVoice(null);
+                    voiceAttach.adopt(m);
+                  }}
+                  onClose={() => setAudioLib(false)}
+                />
               )}
               <p className="mt-1.5 text-xs text-subtle">
                 O áudio é convertido e enviado como mensagem de voz, logo depois do texto.

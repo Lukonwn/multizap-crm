@@ -5,6 +5,7 @@ import type { StorageDriver } from '@multizap/storage';
 import type {
   CampaignQueue,
   GeneratorQueue,
+  VoiceQueue,
   ImportQueue,
   KnowledgeQueue,
   SystemQueues,
@@ -16,6 +17,7 @@ import { reportRoutes } from './modules/reports/routes';
 import { toolRoutes } from './modules/tools/routes';
 import { assetRoutes } from './modules/assets/routes';
 import { mediaRoutes } from './modules/media/routes';
+import { voiceRoutes } from './modules/voice/routes';
 import { contactRoutes } from './modules/contacts/routes';
 import { importRoutes } from './modules/imports/routes';
 import type { Redis } from 'ioredis';
@@ -51,6 +53,7 @@ declare module 'fastify' {
     toolQueue: ToolQueue | null;
     knowledgeQueue: KnowledgeQueue | null;
     generatorQueue: GeneratorQueue | null;
+    voiceQueue: VoiceQueue | null;
     campaignQueue: CampaignQueue | null;
     systemQueues: SystemQueues | null;
     /** Cifra das credenciais (chave da OpenRouter). Null sem CREDENTIALS_MASTER_KEY. */
@@ -70,6 +73,7 @@ export interface BuildDeps {
   toolQueue?: ToolQueue | null;
   knowledgeQueue?: KnowledgeQueue | null;
   generatorQueue?: GeneratorQueue | null;
+  voiceQueue?: VoiceQueue | null;
   campaignQueue?: CampaignQueue | null;
   systemQueues?: SystemQueues | null;
   cipher?: CredentialCipher | null;
@@ -87,6 +91,7 @@ export async function buildApp({
   toolQueue = null,
   knowledgeQueue = null,
   generatorQueue = null,
+  voiceQueue = null,
   campaignQueue = null,
   systemQueues = null,
   cipher = null,
@@ -122,6 +127,7 @@ export async function buildApp({
   app.decorate('toolQueue', toolQueue);
   app.decorate('knowledgeQueue', knowledgeQueue);
   app.decorate('generatorQueue', generatorQueue);
+  app.decorate('voiceQueue', voiceQueue);
   app.decorate('campaignQueue', campaignQueue);
   app.decorate('systemQueues', systemQueues);
   app.decorate('cipher', cipher);
@@ -179,6 +185,7 @@ export async function buildApp({
   await app.register(toolRoutes);
   await app.register(assetRoutes);
   await app.register(mediaRoutes);
+  await app.register(voiceRoutes);
   await app.register(campaignRoutes);
   await app.register(inboxRoutes);
   await app.register(reportRoutes);

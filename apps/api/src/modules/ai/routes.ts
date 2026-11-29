@@ -36,6 +36,7 @@ import {
 import { AppError, Errors } from '../../lib/errors';
 import { parse } from '../../lib/validate';
 import { audit } from '../audit/service';
+import { loadOpenRouterClient, openRouterFailure } from './client';
 
 const PROVIDER = 'openrouter';
 const KEY_AAD = AI_KEY_AAD;
@@ -233,38 +234,7 @@ export async function aiRoutes(app: FastifyInstance) {
 
   // ─── OpenRouter: chave e cliente ───
 
-  const loadClient = async (): Promise<OpenRouterClient> => {
-    const cred = await prisma.aiCredential.findUnique({ where: { provider: PROVIDER } });
-    if (!cred)
-      throw new AppError(
-        409,
-        'AI_NOT_CONFIGURED',
-        'Configure a chave da OpenRouter em MultiZap AI → Configurações.',
-      );
-    if (!app.cipher)
-      throw new AppError(
-        503,
-        'AI_CIPHER_UNAVAILABLE',
-        'O servidor não está configurado para ler a chave (CREDENTIALS_MASTER_KEY).',
-      );
-    let apiKey: string;
-    try {
-      apiKey = app.cipher.decrypt(Buffer.from(cred.keyEnc), KEY_AAD).toString('utf8');
-    } catch {
-      throw new AppError(
-        409,
-        'AI_KEY_UNREADABLE',
-        'A chave salva não pôde ser lida. Salve a chave da OpenRouter novamente.',
-      );
-    }
-    return new OpenRouterClient({ apiKey, fetchImpl: app.aiFetch, appUrl: app.config.webOrigin });
-  };
-
-  const openRouterFailure = (err: unknown): never => {
-    if (err instanceof OpenRouterError)
-      throw new AppError(502, `OPENROUTER_${err.code}`, err.message);
-    throw err;
-  };
+  const loadClient = (): Promise<OpenRouterClient> => loadOpenRouterClient(app);
 
   const loadModels = async (client: OpenRouterClient): Promise<ModelInfo[]> => {
     const cached = app.redis ? await app.redis.get(MODELS_CACHE_KEY).catch(() => null) : null;

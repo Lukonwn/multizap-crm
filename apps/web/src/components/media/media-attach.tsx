@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { Image as ImageIcon, Mic, X } from 'lucide-react';
+import { AudioLines, Image as ImageIcon, Mic, X } from 'lucide-react';
 import type { MediaUploadDTO } from '@multizap/shared';
 import { Spinner, cn } from '@multizap/ui';
 import { AUDIO_ACCEPT, IMAGE_ACCEPT, discardMedia, formatDuration, uploadMedia } from '@/lib/media';
@@ -61,6 +61,14 @@ export function useMediaAttach(kinds: ('image' | 'voice')[]) {
     }
   };
 
+  /** Usa uma mídia já pronta (ex.: áudio da biblioteca do Laboratório de Vozes). */
+  const adopt = (media: MediaUploadDTO) => {
+    abortRef.current?.();
+    if (state.media && state.media.id !== media.id) discardMedia(state.media.id);
+    revoke();
+    setState({ media, previewUrl: null, busy: false, progress: 100, error: null });
+  };
+
   /** Remove o anexo; `discard` apaga o rascunho no servidor (não use após enviar). */
   const clear = (discard = true) => {
     abortRef.current?.();
@@ -69,7 +77,7 @@ export function useMediaAttach(kinds: ('image' | 'voice')[]) {
     setState({ media: null, previewUrl: null, busy: false, progress: 0, error: null });
   };
 
-  return { ...state, pick, clear };
+  return { ...state, pick, clear, adopt };
 }
 
 /** Botões de anexo, no estilo dos botões do compositor. */
@@ -77,10 +85,13 @@ export function AttachButtons({
   kinds,
   disabled,
   onPick,
+  onLibrary,
 }: {
   kinds: ('image' | 'voice')[];
   disabled?: boolean;
   onPick: (file: File, kind: 'image' | 'voice') => void;
+  /** Abre a biblioteca de áudios gerados (Laboratório de Vozes). */
+  onLibrary?: () => void;
 }) {
   const imageRef = useRef<HTMLInputElement>(null);
   const voiceRef = useRef<HTMLInputElement>(null);
@@ -136,6 +147,18 @@ export function AttachButtons({
             <Mic className="h-4 w-4" />
           </button>
         </>
+      )}
+      {kinds.includes('voice') && onLibrary && (
+        <button
+          type="button"
+          className={btn}
+          disabled={disabled}
+          onClick={onLibrary}
+          title="Biblioteca de áudios gerados"
+          aria-label="Biblioteca de áudios gerados"
+        >
+          <AudioLines className="h-4 w-4" />
+        </button>
       )}
     </>
   );

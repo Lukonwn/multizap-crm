@@ -966,28 +966,34 @@ model AiPersonaRevision {
 
 /// Agente operacional: persona + modelo + regras próprias de operação.
 model AiAgent {
-  id                 String        @id @default(uuid()) @db.Uuid
+  id                 String           @id @default(uuid()) @db.Uuid
   name               String
-  personaId          String        @map("persona_id") @db.Uuid
+  personaId          String           @map("persona_id") @db.Uuid
   model              String
   temperature        Float?
-  maxTokens          Int           @default(400) @map("max_tokens")
+  maxTokens          Int              @default(400) @map("max_tokens")
   instructions       String?
-  memoryEnabled      Boolean       @default(true) @map("memory_enabled")
-  mode               AiAgentMode   @default(REVIEW)
-  status             AiAgentStatus @default(DRAFT)
+  memoryEnabled      Boolean          @default(true) @map("memory_enabled")
+  mode               AiAgentMode      @default(REVIEW)
+  status             AiAgentStatus    @default(DRAFT)
   /// Intervalo mínimo (s) entre a mensagem do contato e o envio automático, e entre respostas.
-  minIntervalSeconds Int           @default(8) @map("min_interval_seconds")
+  minIntervalSeconds Int              @default(8) @map("min_interval_seconds")
   /// Mostra "digitando…" ao contato enquanto a resposta é realmente gerada (modo automático).
-  showTyping         Boolean       @default(true) @map("show_typing")
-  maxRepliesPerHour  Int           @default(10) @map("max_replies_per_hour")
+  showTyping         Boolean          @default(true) @map("show_typing")
+  /// Mostra "gravando áudio…" ao contato enquanto um áudio é realmente gerado/preparado.
+  showRecording      Boolean          @default(true) @map("show_recording")
+  /// Voz do Laboratório de Vozes usada nas respostas em áudio deste agente.
+  voiceProfileId     String?          @map("voice_profile_id") @db.Uuid
+  voiceReplyMode     AiVoiceReplyMode @default(NEVER) @map("voice_reply_mode")
+  maxRepliesPerHour  Int              @default(10) @map("max_replies_per_hour")
   /// Pergunta "você tem 18 anos ou mais?" antes de conversar (desligada por padrão; não verifica idade).
-  ageGate            Boolean       @default(false) @map("age_gate")
-  publishedVersionId String?       @unique @map("published_version_id") @db.Uuid
-  createdAt          DateTime      @default(now()) @map("created_at")
-  updatedAt          DateTime      @updatedAt @map("updated_at")
+  ageGate            Boolean          @default(false) @map("age_gate")
+  publishedVersionId String?          @unique @map("published_version_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
 
   persona          AiPersona            @relation(fields: [personaId], references: [id], onDelete: Restrict)
+  voiceProfile     VoiceProfile?        @relation(fields: [voiceProfileId], references: [id], onDelete: SetNull)
   versions         AiAgentVersion[]     @relation("AgentVersions")
   publishedVersion AiAgentVersion?      @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
   accounts         AiAgentAccount[]
@@ -1393,4 +1399,151 @@ model MediaUpload {
   @@index([sha256])
   @@index([consumedAt, createdAt])
   @@map("media_uploads")
+}
+
+// ─── Laboratório de Vozes ──────────────────────────────────────────────────────
+
+enum AiVoiceReplyMode {
+  NEVER // só texto
+  ALWAYS // sempre em áudio
+  ON_CONTACT_AUDIO // em áudio quando o contato mandou áudio
+}
+
+enum VoiceProfileKind {
+  PRESET // voz pronta do modelo (ex.: "Kore" no Gemini TTS)
+  CLONE // voz por referências de áudio (clonagem autorizada)
+}
+
+enum VoiceGenerationMode {
+  TEXT_TO_SPEECH
+  VOICE_CONVERSION
+}
+
+enum VoiceGenerationStatus {
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+}
+
+/// Perfil de voz reutilizável. Independente de personas e de números de WhatsApp.
+model VoiceProfile {
+  id                 String           @id @default(uuid()) @db.Uuid
+  name               String
+  description        String?
+  kind               VoiceProfileKind
+  /// Modelo de fala da OpenRouter ao qual o perfil pertence (as referências valem para ele).
+  modelId            String           @map("model_id")
+  /// Nome da voz pronta (PRESET).
+  presetVoice        String?          @map("preset_voice")
+  /// Configurações padrão: instructions, speed, style...
+  settings           Json             @default("{}")
+  /// Autorização: de quem é a voz e quem confirmou, quando e com qual declaração (CLONE).
+  voiceOwner         String?          @map("voice_owner")
+  authorizationText  String?          @map("authorization_text")
+  authorizedAt       DateTime?        @map("authorized_at")
+  authorizedByUserId String?          @map("authorized_by_user_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  references  VoiceReference[]
+  generations VoiceGeneration[]
+  agents      AiAgent[]
+
+  @@index([createdAt])
+  @@map("voice_profiles")
+}
+
+/// Áudio de referência de uma voz (já normalizado: WAV mono, no bucket).
+model VoiceReference {
+  id           String   @id @default(uuid()) @db.Uuid
+  profileId    String   @map("profile_id") @db.Uuid
+  storageKey   String   @map("storage_key")
+  originalName String   @map("original_name")
+  mimeType     String   @map("mime_type")
+  seconds      Int
+  size         Int
+  sha256       String
+  /// Transcrição opcional (alguns provedores usam).
+  transcript   String?
+  position     Int      @default(0)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  profile VoiceProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, sha256])
+  @@index([profileId, position])
+  @@map("voice_references")
+}
+
+/// Áudio gerado (biblioteca de áudios) e seu histórico de geração.
+model VoiceGeneration {
+  id                   String                @id @default(uuid()) @db.Uuid
+  profileId            String?               @map("profile_id") @db.Uuid
+  mode                 VoiceGenerationMode   @default(TEXT_TO_SPEECH)
+  status               VoiceGenerationStatus @default(QUEUED)
+  name                 String
+  modelId              String                @map("model_id")
+  text                 String?
+  instructions         String?
+  /// Opções usadas: speed, pausas, estilo, formato de saída...
+  options              Json                  @default("{}")
+  /// Origem: lab | agent
+  source               String                @default("lab")
+  agentId              String?               @map("agent_id") @db.Uuid
+  /// Evita gerar duas vezes o mesmo pedido (ex.: resposta de agente repetida).
+  dedupeKey            String?               @unique @map("dedupe_key")
+  storageKey           String?               @map("storage_key")
+  mimeType             String?               @map("mime_type")
+  format               String?
+  seconds              Int?
+  size                 Int?
+  /// Mídia pronta para envio (OGG/Opus) criada a partir deste áudio.
+  mediaUploadId        String?               @map("media_upload_id") @db.Uuid
+  error                String?
+  attempts             Int                   @default(0)
+  /// Identificador da geração na OpenRouter (cabeçalho X-Generation-Id).
+  providerGenerationId String?               @map("provider_generation_id")
+  /// Custo real (total_cost da OpenRouter) quando disponível; senão estimado pelo preço do catálogo.
+  costUsd              Decimal?              @map("cost_usd") @db.Decimal(14, 8)
+  costConfirmed        Boolean               @default(false) @map("cost_confirmed")
+  inputChars           Int                   @default(0) @map("input_chars")
+  latencyMs            Int?                  @map("latency_ms")
+  createdAt            DateTime              @default(now()) @map("created_at")
+  completedAt          DateTime?             @map("completed_at")
+
+  profile VoiceProfile?          @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  events  VoiceGenerationEvent[]
+
+  @@index([createdAt])
+  @@index([profileId, createdAt])
+  @@index([status])
+  @@map("voice_generations")
+}
+
+model VoiceGenerationEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  generationId String   @map("generation_id") @db.Uuid
+  type         String
+  details      Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  generation VoiceGeneration @relation(fields: [generationId], references: [id], onDelete: Cascade)
+
+  @@index([generationId, createdAt])
+  @@map("voice_generation_events")
+}
+
+/// Ajustes por modelo de fala (ligar/desligar, limites de referência, padrões).
+model VoiceModelSetting {
+  id                  String   @id @default(uuid()) @db.Uuid
+  modelId             String   @unique @map("model_id")
+  enabled             Boolean  @default(true)
+  /// Duração máxima (s) de cada referência de áudio para este modelo; nulo = padrão do sistema.
+  maxReferenceSeconds Int?     @map("max_reference_seconds")
+  defaultVoice        String?  @map("default_voice")
+  defaultInstructions String?  @map("default_instructions")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("voice_model_settings")
 }

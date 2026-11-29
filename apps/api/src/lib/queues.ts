@@ -11,6 +11,8 @@ import {
   QUEUE_LABEL,
   TOOLS_QUEUE,
   type AiGeneratorJob,
+  VOICE_QUEUE,
+  type VoiceJob,
   type AiKnowledgeJob,
   type MaintenanceJob,
   type QueueCounts,
@@ -128,6 +130,36 @@ export class GeneratorQueue {
 
   async add(generationId: string): Promise<void> {
     await this.queue.add('generate', { generationId }, { jobId: `gen-${generationId}` });
+  }
+
+  async close(): Promise<void> {
+    await this.queue.close();
+    this.conn.disconnect();
+  }
+}
+
+/** Fila de geração de áudio do Laboratório de Vozes (consumida pelo worker). Custa dinheiro: sem nova tentativa automática. */
+export class VoiceQueue {
+  private readonly conn: Redis;
+  readonly queue: Queue<VoiceJob>;
+
+  constructor(redisUrl: string, prefix = 'bull') {
+    this.conn = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    this.conn.on('error', () => undefined);
+    this.queue = new Queue<VoiceJob>(VOICE_QUEUE, {
+      connection: this.conn,
+      prefix,
+      defaultJobOptions: { attempts: 1, removeOnComplete: 100, removeOnFail: 200 },
+    });
+  }
+
+  /** O jobId inclui a tentativa: tentar de novo cria um job novo, mas o mesmo pedido não duplica. */
+  async add(generationId: string, attempt = 0): Promise<void> {
+    await this.queue.add(
+      'synthesize',
+      { generationId },
+      { jobId: `voice-${generationId}-${attempt}` },
+    );
   }
 
   async close(): Promise<void> {

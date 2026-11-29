@@ -10,6 +10,7 @@ import { GatewayClient } from '../src/lib/gateway';
 import {
   CampaignQueue,
   GeneratorQueue,
+  VoiceQueue,
   ImportQueue,
   KnowledgeQueue,
   SystemQueues,
@@ -37,6 +38,7 @@ export async function setupTestApp(
   toolQueue: ToolQueue;
   knowledgeQueue: KnowledgeQueue;
   generatorQueue: GeneratorQueue;
+  voiceQueue: VoiceQueue;
   campaignQueue: CampaignQueue;
   systemQueues: SystemQueues;
 }> {
@@ -59,6 +61,7 @@ export async function setupTestApp(
   const toolQueue = new ToolQueue(config.redisUrl!, 'mztest');
   const knowledgeQueue = new KnowledgeQueue(config.redisUrl!, 'mztest');
   const generatorQueue = new GeneratorQueue(config.redisUrl!, 'mztest');
+  const voiceQueue = new VoiceQueue(config.redisUrl!, 'mztest');
   const campaignQueue = new CampaignQueue(config.redisUrl!, 'mztest');
   const systemQueues = new SystemQueues(config.redisUrl!, 'mztest');
   const app = await buildApp({
@@ -71,6 +74,7 @@ export async function setupTestApp(
     toolQueue,
     knowledgeQueue,
     generatorQueue,
+    voiceQueue,
     campaignQueue,
     systemQueues,
     cipher: new CredentialCipher(new Map([[1, randomBytes(32)]]), 1),
@@ -83,6 +87,7 @@ export async function setupTestApp(
     await toolQueue.close();
     await knowledgeQueue.close();
     await generatorQueue.close();
+    await voiceQueue.close();
     await campaignQueue.close();
     await systemQueues.close();
   });
@@ -97,6 +102,7 @@ export async function setupTestApp(
     toolQueue,
     knowledgeQueue,
     generatorQueue,
+    voiceQueue,
     campaignQueue,
     systemQueues,
   };

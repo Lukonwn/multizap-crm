@@ -82,6 +82,7 @@ function ProfileModal({
   const [name, setName] = useState(profile?.name ?? '');
   const [description, setDescription] = useState(profile?.description ?? '');
   const [presetVoice, setPresetVoice] = useState(profile?.presetVoice ?? model?.voices[0] ?? '');
+  const [accent, setAccent] = useState<string>(profile?.accent ?? 'pt-BR');
   const [style, setStyle] = useState(profile?.style ?? '');
   const [instructions, setInstructions] = useState(profile?.instructions ?? '');
   const [owner, setOwner] = useState(profile?.voiceOwner ?? '');
@@ -104,6 +105,7 @@ function ProfileModal({
             json: {
               name,
               description: description || null,
+              accent,
               style: style || null,
               instructions: instructions || null,
               ...(kind === 'PRESET' && { presetVoice: presetVoice || null }),
@@ -117,6 +119,7 @@ function ProfileModal({
               kind,
               modelId,
               presetVoice: kind === 'PRESET' ? presetVoice || null : null,
+              accent,
               style: style || null,
               instructions: instructions || null,
               ...(kind === 'CLONE' && { voiceOwner: owner, authorizationAccepted: accepted }),
@@ -226,6 +229,28 @@ function ProfileModal({
               />
             )}
           </Field>
+        )}
+        {model?.supportsInstructions ? (
+          <Field
+            label="Idioma e sotaque"
+            htmlFor="v-accent"
+            hint="Pedido ao modelo em toda geração desta voz. Escreva o texto em português do Brasil também (você, ônibus, celular)."
+          >
+            <Select id="v-accent" value={accent} onChange={(e) => setAccent(e.target.value)}>
+              {models.accents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : (
+          model && (
+            <p className="text-xs text-muted">
+              Este modelo não aceita instruções: o sotaque segue a gravação de referência (grave em
+              português do Brasil) e o texto.
+            </p>
+          )
         )}
         {model?.supportsInstructions && (
           <>

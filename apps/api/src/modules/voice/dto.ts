@@ -56,7 +56,12 @@ export function toProfileDTO(
 ): VoiceProfileDTO {
   const st = profileStatus(p, model, setting);
   const plan = planReferences(p.references, referenceLimitSeconds(setting));
-  const cfg = (p.settings ?? {}) as { style?: string; instructions?: string; speed?: number };
+  const cfg = (p.settings ?? {}) as {
+    style?: string;
+    instructions?: string;
+    speed?: number;
+    accent?: string;
+  };
   return {
     id: p.id,
     name: p.name,
@@ -68,6 +73,7 @@ export function toProfileDTO(
     style: cfg.style ?? null,
     instructions: cfg.instructions ?? null,
     speed: cfg.speed ?? null,
+    accent: (cfg.accent as VoiceProfileDTO['accent']) ?? 'pt-BR',
     voiceOwner: p.voiceOwner,
     authorizedAt: p.authorizedAt?.toISOString() ?? null,
     status: st.status,

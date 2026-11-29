@@ -107,6 +107,7 @@ export class VoiceGenerator {
       style?: string;
       instructions?: string;
       speed?: number;
+      accent?: string;
     };
     const segments = splitPauses(i.text);
     if (!segments.some((s) => s.type === 'speech'))
@@ -118,6 +119,7 @@ export class VoiceGenerator {
     const format = pickSpeechFormat(model);
     const instructions = buildInstructions(model, {
       style: i.style ?? cfg.style ?? null,
+      accent: cfg.accent ?? null,
       custom: [i.defaultInstructions, cfg.instructions, i.instructions].filter(Boolean).join(' '),
     });
     const wantedSpeed = i.speed ?? cfg.speed ?? undefined;

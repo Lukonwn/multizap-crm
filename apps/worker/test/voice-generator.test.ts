@@ -123,7 +123,8 @@ describe('geração de voz (worker)', () => {
       model: 'google/gemini-3.8-flash-tts',
       voice: 'Kore',
       response_format: 'wav',
-      instructions: 'Fale com calma, em ritmo tranquilo e voz suave.',
+      instructions:
+        'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal). Fale com calma, em ritmo tranquilo e voz suave.',
     });
     const wav = await streamToBuffer(await storage.get(after.storageKey!));
     expect(detectAudio(wav)).toBe('wav');
@@ -212,6 +213,20 @@ describe('geração de voz (worker)', () => {
     expect(seconds).toBeLessThanOrEqual(40.01);
     // transcrição só entra quando todas as gravações usadas têm uma (aqui: 2 usadas)
     expect(refs.find((r) => r.type === 'text')?.text).toBe('fala 0 fala 1');
+  });
+
+  it('sotaque: português do Brasil por padrão, e a escolha da voz é respeitada', async () => {
+    const send = async (settings: object) => {
+      calls = [];
+      const p = await preset({ settings });
+      await mkGen().process((await request(p.id, 'Oi')).id);
+      return (calls[0]!.body as { instructions?: string }).instructions;
+    };
+    expect(await send({})).toBe(
+      'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal).',
+    );
+    expect(await send({ accent: 'pt-PT' })).toMatch(/português de Portugal/);
+    expect(await send({ accent: 'none' })).toBeUndefined();
   });
 
   it('custo ainda indisponível não é inventado', async () => {

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Prisma } from '@multizap/database';
-import { STYLE_PRESETS, type SpeechModel } from '@multizap/ai';
+import { ACCENTS, STYLE_PRESETS, type SpeechModel } from '@multizap/ai';
 import {
   EXPORT_MIME,
   MediaError,
@@ -80,6 +80,7 @@ export async function voiceRoutes(app: FastifyInstance) {
       models: models.map((m) => toSpeechModelDTO(m, bySetting.get(m.id))),
       defaults: await getVoiceDefaults(app, models),
       styles: STYLE_PRESETS.map(({ id, label }) => ({ id, label })),
+      accents: ACCENTS.map(({ id, label }) => ({ id, label })),
       conversion: { available: false, reason: CONVERSION_REASON },
     };
     return dto;
@@ -206,6 +207,7 @@ export async function voiceRoutes(app: FastifyInstance) {
         modelId: model.id,
         presetVoice: input.kind === 'PRESET' ? (input.presetVoice ?? null) : null,
         settings: {
+          ...(input.accent && { accent: input.accent }),
           ...(input.style && { style: input.style }),
           ...(input.instructions && { instructions: input.instructions }),
           ...(input.speed != null && { speed: input.speed }),
@@ -234,7 +236,7 @@ export async function voiceRoutes(app: FastifyInstance) {
     const p = await loadProfile(id);
     const b = parse(voiceProfileUpdateSchema, req.body);
     const cfg = { ...((p.settings ?? {}) as Record<string, unknown>) };
-    for (const k of ['style', 'instructions', 'speed'] as const) {
+    for (const k of ['accent', 'style', 'instructions', 'speed'] as const) {
       if (b[k] === undefined) continue;
       if (b[k] === null || b[k] === '') delete cfg[k];
       else cfg[k] = b[k];

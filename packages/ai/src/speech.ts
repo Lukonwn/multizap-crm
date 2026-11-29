@@ -185,22 +185,37 @@ export const STYLE_PRESETS: { id: string; label: string; instructions: string }[
   },
 ];
 
-/** Instruções finais: estilo escolhido + texto livre (null se o modelo não aceita instruções). */
+/** Sotaque/idioma pedido ao modelo (só vale onde há `instructions`). */
+export const ACCENTS = [
+  {
+    id: 'pt-BR',
+    label: 'Português do Brasil',
+    instructions: 'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal).',
+  },
+  {
+    id: 'pt-PT',
+    label: 'Português de Portugal',
+    instructions: 'Fale em português de Portugal, com sotaque europeu.',
+  },
+  { id: 'none', label: 'Automático (deixar o modelo decidir)', instructions: '' },
+] as const;
+export type AccentId = (typeof ACCENTS)[number]['id'];
+/** Padrão de toda voz nova ou antiga sem sotaque definido. */
+export const DEFAULT_ACCENT: AccentId = 'pt-BR';
+
+/** Instruções finais: sotaque + estilo escolhido + texto livre (null se o modelo não aceita instruções). */
 export function buildInstructions(
   model: Pick<SpeechModel, 'supportsInstructions'>,
-  opts: { style?: string | null; custom?: string | null },
+  opts: { style?: string | null; custom?: string | null; accent?: string | null },
 ): string | null {
   if (!model.supportsInstructions) return null;
+  const accent = ACCENTS.find((a) => a.id === (opts.accent ?? DEFAULT_ACCENT))?.instructions;
   const preset = STYLE_PRESETS.find((s) => s.id === opts.style)?.instructions;
-  const parts = [preset, opts.custom?.trim()].filter((p): p is string => !!p);
+  const parts = [accent, preset, opts.custom?.trim()].filter((p): p is string => !!p);
   return parts.length ? parts.join(' ').slice(0, 1000) : null;
 }
 
-const strip = (t: string) =>
-  t
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+const strip = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /**
  * O contato pediu resposta em áudio? Só olha o texto da mensagem (o agente não transcreve áudios).

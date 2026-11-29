@@ -31,6 +31,7 @@ export const VOICE_EXPORT_FORMATS = ['wav', 'mp3', 'pcm', 'ogg'] as const;
 export type VoiceExportFormat = (typeof VOICE_EXPORT_FORMATS)[number];
 
 const settingsFields = {
+  accent: z.enum(['pt-BR', 'pt-PT', 'none']).nullable().optional(),
   style: z.enum(VOICE_STYLE_IDS).nullable().optional(),
   instructions: z.string().trim().max(1000).nullable().optional(),
   speed: z.number().min(0.25).max(4).nullable().optional(),
@@ -99,6 +100,7 @@ export interface VoiceModelsDTO {
   models: SpeechModelDTO[];
   defaults: { tts: string | null; clone: string | null };
   styles: { id: string; label: string }[];
+  accents: { id: string; label: string }[];
   /** Conversão de voz para voz: nenhum provedor compatível está configurado. */
   conversion: { available: boolean; reason: string };
 }
@@ -130,6 +132,7 @@ export interface VoiceProfileDTO {
   style: string | null;
   instructions: string | null;
   speed: number | null;
+  accent: 'pt-BR' | 'pt-PT' | 'none';
   voiceOwner: string | null;
   authorizedAt: string | null;
   status: VoiceProfileStatus;

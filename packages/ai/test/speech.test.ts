@@ -81,9 +81,18 @@ describe('interpretação', () => {
         style: 'sussurrada',
         custom: 'com sotaque paulista',
       }),
-    ).toBe('Fale sussurrando, em voz baixa e próxima. com sotaque paulista');
+    ).toBe(
+      'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal). Fale sussurrando, em voz baixa e próxima. com sotaque paulista',
+    );
     expect(buildInstructions(by('elevenlabs/eleven-v3'), { style: 'calma' })).toBeNull();
-    expect(buildInstructions(by(DEFAULT_TTS_MODEL), {})).toBeNull();
+    // sem nada escolhido, o padrão é português do Brasil
+    expect(buildInstructions(by(DEFAULT_TTS_MODEL), {})).toBe(
+      'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal).',
+    );
+    expect(buildInstructions(by(DEFAULT_TTS_MODEL), { accent: 'none' })).toBeNull();
+    expect(buildInstructions(by(DEFAULT_TTS_MODEL), { accent: 'pt-PT' })).toMatch(
+      /Portugal, com sotaque europeu/,
+    );
   });
 });
 

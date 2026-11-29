@@ -19,9 +19,10 @@ export const VOICE_STYLE_IDS = [
 
 /**
  * Tempo padrão (s) de gravações juntado na referência enviada ao modelo. A OpenRouter limita o
- * tamanho (15 MiB), não a duração: o tempo é ajustável por modelo.
+ * tamanho (15 MiB), não a duração; referências longas demais fazem alguns modelos "enrolarem".
+ * Por isso o padrão é curto (10 a 30 s costuma ser o ideal) e ajustável por modelo.
  */
-export const DEFAULT_REFERENCE_MAX_SECONDS = 120;
+export const DEFAULT_REFERENCE_MAX_SECONDS = 30;
 /** Quantas gravações uma voz pode guardar e o tamanho máximo de cada uma. */
 export const MAX_REFERENCE_FILES = 20;
 export const MAX_REFERENCE_FILE_SECONDS = 300;

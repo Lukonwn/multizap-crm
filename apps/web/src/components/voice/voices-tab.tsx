@@ -422,6 +422,7 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
                     <X className="h-4 w-4" />
                   </Button>
                 </div>
+                <Transcript profileId={id} refId={r.id} initial={r.transcript} />
                 {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
                 <audio
                   src={`/api/voice/references/${r.id}/file`}
@@ -436,6 +437,39 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
         )}
       </div>
     </Modal>
+  );
+}
+
+/** Transcrição opcional da gravação (alguns modelos usam para clonar melhor). */
+function Transcript({
+  profileId,
+  refId,
+  initial,
+}: {
+  profileId: string;
+  refId: string;
+  initial: string | null;
+}) {
+  const mutate = useVoiceMutation();
+  const [text, setText] = useState(initial ?? '');
+  return (
+    <Textarea
+      rows={1}
+      value={text}
+      maxLength={2000}
+      aria-label="Transcrição da gravação (opcional)"
+      placeholder="Transcrição do que é dito nesta gravação (opcional, melhora a clonagem)"
+      className="mb-1 text-xs"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        if ((initial ?? '') !== text.trim())
+          mutate.mutate({
+            path: `/voice/profiles/${profileId}/references/${refId}`,
+            method: 'PATCH',
+            json: { transcript: text.trim() || null },
+          });
+      }}
+    />
   );
 }
 
@@ -481,8 +515,8 @@ function BudgetControl({ profile }: { profile: VoiceProfileDTO }) {
       </div>
       {mutate.error && <p className="text-xs text-danger">{(mutate.error as Error).message}</p>}
       <p className="text-xs text-subtle">
-        Vale para todas as vozes deste modelo. O provedor limita o tamanho (15 MiB, cerca de 5
-        minutos); mais tempo nem sempre melhora a voz.
+        Vale para todas as vozes deste modelo. O padrão é 30 s: referências muito longas podem fazer
+        o modelo “enrolar”. O provedor limita o tamanho (15 MiB, cerca de 5 minutos).
       </p>
     </div>
   );

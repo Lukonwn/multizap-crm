@@ -32,6 +32,7 @@ const tone = (name: string, seconds: number, ext = 'wav') => {
 let storage: LocalStorage;
 let calls: { body: Record<string, unknown> }[];
 let speechStatus = 200;
+let enrolar = false;
 let cost: number | null = 0.0042;
 
 const fakeFetch = (async (url: string, init?: RequestInit) => {
@@ -49,7 +50,7 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
     if (speechStatus !== 200)
       return new Response(JSON.stringify({ error: { message: 'x' } }), { status: speechStatus });
     const isMp3 = body.response_format === 'mp3';
-    return new Response(tone(`seg${calls.length}`, 1, isMp3 ? 'mp3' : 'wav'), {
+    return new Response(tone(`seg${calls.length}`, enrolar ? 40 : 1, isMp3 ? 'mp3' : 'wav'), {
       headers: {
         'content-type': isMp3 ? 'audio/mpeg' : 'audio/wav',
         'x-generation-id': `gen-${calls.length}`,
@@ -124,7 +125,7 @@ describe('geração de voz (worker)', () => {
       voice: 'Kore',
       response_format: 'wav',
       instructions:
-        'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal). Fale com calma, em ritmo tranquilo e voz suave.',
+        'Português do Brasil, sotaque brasileiro. Fale com calma, em ritmo tranquilo e voz suave.',
     });
     const wav = await streamToBuffer(await storage.get(after.storageKey!));
     expect(detectAudio(wav)).toBe('wav');
@@ -152,6 +153,9 @@ describe('geração de voz (worker)', () => {
         },
       });
     }
+    await prisma.voiceModelSetting.create({
+      data: { modelId: 'bytedance-seed/seed-audio-1-0', maxReferenceSeconds: 120 },
+    });
     const g = await request(p.id, 'Olá, aqui é a Ana.', 'bytedance-seed/seed-audio-1-0');
     await mkGen().process(g.id);
     expect((await prisma.voiceGeneration.findUniqueOrThrow({ where: { id: g.id } })).status).toBe(
@@ -222,11 +226,53 @@ describe('geração de voz (worker)', () => {
       await mkGen().process((await request(p.id, 'Oi')).id);
       return (calls[0]!.body as { instructions?: string }).instructions;
     };
-    expect(await send({})).toBe(
-      'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal).',
-    );
-    expect(await send({ accent: 'pt-PT' })).toMatch(/português de Portugal/);
+    expect(await send({})).toBe('Português do Brasil, sotaque brasileiro.');
+    expect(await send({ accent: 'pt-PT' })).toMatch(/Português de Portugal/);
     expect(await send({ accent: 'none' })).toBeUndefined();
+  });
+
+  it('padrão de 30 s de referência quando nada foi ajustado', async () => {
+    const p = await prisma.voiceProfile.create({
+      data: { name: 'Ana', kind: 'CLONE', modelId: 'fish-audio/s2.1-pro', settings: {} },
+    });
+    for (let i = 0; i < 3; i++) {
+      const key = `voices/${p.id}/d${i}.wav`;
+      await storage.put(key, pcmToWav(Buffer.alloc(24000 * 2 * 20, 1)));
+      await prisma.voiceReference.create({
+        data: {
+          profileId: p.id,
+          storageKey: key,
+          originalName: `d${i}`,
+          mimeType: 'audio/wav',
+          seconds: 20,
+          size: 1,
+          sha256: `p${i}`,
+          position: i,
+        },
+      });
+    }
+    await mkGen().process((await request(p.id, 'Oi', 'fish-audio/s2.1-pro')).id);
+    const refs = (calls[0]!.body as { input_references: { input_audio: { data: string } }[] })
+      .input_references;
+    const seconds =
+      wavPcm(Buffer.from(refs[0]!.input_audio.data.split(',')[1]!, 'base64')).length / 2 / 24000;
+    expect(seconds).toBeGreaterThan(29);
+    expect(seconds).toBeLessThanOrEqual(30.01);
+  });
+
+  it('áudio muito mais longo que o texto é recusado (modelo enrolou), sem salvar nada', async () => {
+    const p = await preset();
+    enrolar = true;
+    const g = await request(
+      p.id,
+      'Caramba.. acabei de fazer um empréstimo nesse site e o dinheiro caiu na minha!',
+    );
+    await mkGen().process(g.id);
+    const after = await prisma.voiceGeneration.findUniqueOrThrow({ where: { id: g.id } });
+    expect(after.status).toBe('FAILED');
+    expect(after.error).toMatch(/provavelmente enrolou/);
+    expect(after.storageKey).toBeNull();
+    enrolar = false;
   });
 
   it('custo ainda indisponível não é inventado', async () => {

@@ -14,6 +14,7 @@ import {
   OpenRouterClient,
   OpenRouterError,
   contactWantsAudio,
+  suspiciousSpeechLength,
   buildMessages,
   buildSearchQuery,
   buildSystemPrompt,
@@ -1056,6 +1057,9 @@ export class AiResponder {
         referenceSeconds: setting?.maxReferenceSeconds,
         text,
       });
+      const len = suspiciousSpeechLength(text, (out.wav.length - 44) / 2 / 24000);
+      if (len.suspicious)
+        return await fail('o áudio saiu bem mais longo que o texto (provável erro do modelo)');
       const note = await convertToVoiceNote(out.wav, {
         maxAudioBytes: Math.max(16 * 1024 * 1024, out.wav.length),
         maxAudioSeconds: 15 * 60,

@@ -30,7 +30,7 @@ e a segunda não se confirmou.
 - **Perfis de voz independentes** de personas e instâncias (`voice_profiles`): `PRESET` (voz pronta) ou `CLONE`.
   Referências ficam no bucket (`voices/<perfil>/…`), normalizadas para WAV mono 24 kHz. A voz guarda até 20
   gravações (até 5 min cada); **a cada geração, o worker junta as gravações, na ordem, numa ÚNICA referência WAV**
-  (pausa de 0,3 s entre elas) até o tempo configurado por modelo (padrão 120 s; máx. 14 MiB, o limite da OpenRouter é
+  (pausa de 0,3 s entre elas) até o tempo configurado por modelo (padrão 30 s, pois referências longas fizeram o Fish S2.1 "enrolar" num teste real, gerando 48 s de áudio para 78 caracteres; máx. 14 MiB, o limite da OpenRouter é
   15 MiB). A última gravação é cortada se necessário e o excedente fica de fora; a tela mostra o que entra. Isso serve
   também aos modelos de 1 clipe e evita o erro do Seed Audio, que trata vários clipes como vozes diferentes e exige
   marcações `@AudioN`. Se há transcrição em todas as gravações usadas, elas são juntadas e enviadas. Excluir a voz
@@ -58,3 +58,5 @@ e a segunda não se confirmou.
 - Clonagem exige escolher um dos modelos acima; a qualidade do português em cada um só se confirma com a chave real.
 - Gerar áudio custa créditos da OpenRouter; cada trecho entre pausas é uma chamada.
 - O recebimento no celular (onda, duração, "gravado no microfone") e o indicador de gravação dependem do WhatsApp real.
+
+- **Proteção contra áudio que "enrola":** se o áudio gerado é muito mais longo do que o texto justifica (~13 caracteres/s + pausas, com folga), a geração falha com orientação em vez de entregar o áudio (e o agente responde em texto). A transcrição de cada gravação é opcional na tela e melhora a clonagem em modelos que a usam.

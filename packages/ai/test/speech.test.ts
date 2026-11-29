@@ -6,6 +6,7 @@ import {
   OpenRouterError,
   buildInstructions,
   contactWantsAudio,
+  suspiciousSpeechLength,
   parseSpeechModels,
   pcmSampleRate,
   pickSpeechFormat,
@@ -82,16 +83,16 @@ describe('interpretação', () => {
         custom: 'com sotaque paulista',
       }),
     ).toBe(
-      'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal). Fale sussurrando, em voz baixa e próxima. com sotaque paulista',
+      'Português do Brasil, sotaque brasileiro. Fale sussurrando, em voz baixa e próxima. com sotaque paulista',
     );
     expect(buildInstructions(by('elevenlabs/eleven-v3'), { style: 'calma' })).toBeNull();
     // sem nada escolhido, o padrão é português do Brasil
     expect(buildInstructions(by(DEFAULT_TTS_MODEL), {})).toBe(
-      'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal).',
+      'Português do Brasil, sotaque brasileiro.',
     );
     expect(buildInstructions(by(DEFAULT_TTS_MODEL), { accent: 'none' })).toBeNull();
     expect(buildInstructions(by(DEFAULT_TTS_MODEL), { accent: 'pt-PT' })).toMatch(
-      /Portugal, com sotaque europeu/,
+      /Português de Portugal/,
     );
   });
 });
@@ -199,5 +200,15 @@ describe('contato pediu áudio?', () => {
       expect(contactWantsAudio(t)).toBe(true);
     for (const t of ['Quanto custa o café?', 'Qual o horário?', 'Obrigado!'])
       expect(contactWantsAudio(t)).toBe(false);
+  });
+});
+
+describe('proteção contra áudio que "enrola"', () => {
+  it('aceita ritmos normais (com pausas) e acusa áudio muito mais longo que o texto', () => {
+    const t = 'Caramba.. acabei de fazer um empréstimo nesse site e o dinheiro caiu na minha!'; // 78 caracteres
+    expect(suspiciousSpeechLength(t, 6).suspicious).toBe(false);
+    expect(suspiciousSpeechLength(t, 14).suspicious).toBe(false); // fala lenta
+    expect(suspiciousSpeechLength(t, 48).suspicious).toBe(true); // o caso real: 48 s
+    expect(suspiciousSpeechLength('Oi [pausa longa] tudo bem', 6).suspicious).toBe(false);
   });
 });

@@ -190,12 +190,12 @@ export const ACCENTS = [
   {
     id: 'pt-BR',
     label: 'Português do Brasil',
-    instructions: 'Fale em português do Brasil, com sotaque brasileiro natural (não de Portugal).',
+    instructions: 'Português do Brasil, sotaque brasileiro.',
   },
   {
     id: 'pt-PT',
     label: 'Português de Portugal',
-    instructions: 'Fale em português de Portugal, com sotaque europeu.',
+    instructions: 'Português de Portugal, sotaque europeu.',
   },
   { id: 'none', label: 'Automático (deixar o modelo decidir)', instructions: '' },
 ] as const;
@@ -229,4 +229,19 @@ export function contactWantsAudio(text: string): boolean {
       t,
     )
   );
+}
+
+/**
+ * Áudio muito mais longo do que o texto justifica (o modelo "enrolou"/alucinou)? Considera ~13
+ * caracteres por segundo de fala, as pausas pedidas e uma folga generosa para ritmos lentos.
+ */
+export function suspiciousSpeechLength(
+  text: string,
+  seconds: number,
+): { suspicious: boolean; expected: number } {
+  const segs = splitPauses(text);
+  const chars = segs.reduce((n, s) => n + (s.type === 'speech' ? s.text.length : 0), 0);
+  const pauses = segs.reduce((n, s) => n + (s.type === 'pause' ? s.seconds : 0), 0);
+  const expected = chars / 13 + pauses;
+  return { suspicious: seconds > expected * 2.5 + 8, expected: Math.round(expected) };
 }

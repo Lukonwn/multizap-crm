@@ -7,6 +7,7 @@ import {
   pcmSampleRate,
   pickSpeechFormat,
   splitPauses,
+  suspiciousSpeechLength,
   type SpeechModel,
 } from '@multizap/ai';
 import {
@@ -190,6 +191,12 @@ export class VoiceGenerator {
       });
     }
     const wav = await assembleSpeech(parts);
+    const seconds = (wav.length - 44) / 2 / 24000;
+    const check = suspiciousSpeechLength(i.text, seconds);
+    if (check.suspicious)
+      throw new VoiceError(
+        `O modelo gerou ${Math.round(seconds)} s de áudio para um texto de ~${check.expected} s: provavelmente enrolou. Reduza o tempo da referência (10 a 30 s costuma ser o ideal) ou use outras gravações e tente de novo.`,
+      );
     return { wav, generationIds, instructionsUsed: instructions, latencyMs: Date.now() - started };
   }
 

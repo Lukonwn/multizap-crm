@@ -200,6 +200,11 @@ export const agentInputSchema = z.object({
   /** Ajustes operacionais (valem na hora, sem nova publicação). */
   minIntervalSeconds: z.coerce.number().int().min(0).max(120).default(8),
   showTyping: z.boolean().default(true),
+  /** Mostra "gravando áudio…" enquanto uma resposta em áudio é realmente gerada. */
+  showRecording: z.boolean().default(true),
+  /** Voz do Laboratório de Vozes usada nas respostas em áudio (nula = só texto). */
+  voiceProfileId: z.string().uuid().nullable().optional(),
+  voiceReplyMode: z.enum(['NEVER', 'ALWAYS', 'ON_REQUEST']).default('NEVER'),
   maxRepliesPerHour: z.coerce.number().int().min(1).max(60).default(10),
   /** Pergunta "você tem 18 anos ou mais?" antes de conversar. Desligada por padrão; NÃO verifica idade. */
   ageGate: z.boolean().default(false),
@@ -230,6 +235,10 @@ export interface AgentDTO {
   status: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ERROR';
   minIntervalSeconds: number;
   showTyping: boolean;
+  showRecording: boolean;
+  voiceProfileId: string | null;
+  voiceProfileName: string | null;
+  voiceReplyMode: 'NEVER' | 'ALWAYS' | 'ON_REQUEST';
   maxRepliesPerHour: number;
   ageGate: boolean;
   publishedVersion: { id: string; number: number; createdAt: string } | null;

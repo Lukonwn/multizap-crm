@@ -206,3 +206,14 @@ Sem variável nova. Em **MultiZap AI → Configurações → Aviso de pagamento*
   `MAX_MEDIA_AUDIO_MIN` (15).
 - As mídias ficam no Bucket (`media/out/…`) e sobrevivem a reinícios e deploys. Migration:
   `20261201120000_media_uploads` (aditiva; reversão em `docs/migrations/`).
+
+## Laboratório de Vozes (MultiZap AI → Laboratório de Vozes)
+
+- Usa a **mesma chave da OpenRouter** de MultiZap AI → Configurações (o botão "Testar conexão" fica na aba Vozes).
+  O catálogo de modelos de fala é público; gerar áudio gasta créditos.
+- **ffmpeg** agora também na imagem do **worker** (`apps/worker/Dockerfile`): nada a configurar além do redeploy.
+- O worker consome a fila `voice-generation`. Os arquivos ficam no Bucket: `voices/<voz>/…` (referências),
+  `voices/gen/…` (áudios gerados) e `media/out/…` (mensagens de voz prontas).
+- Migration: `20261202120000_voice_lab` (aditiva; reversão em `docs/migrations/`). Agentes existentes passam a ter
+  "Mostrar gravando áudio" ligado, como o "digitando".
+- Gerações presas em "gerando" por reinício viram erro na limpeza periódica (podem ser tentadas de novo).

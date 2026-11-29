@@ -195,3 +195,23 @@ export function buildInstructions(
   const parts = [preset, opts.custom?.trim()].filter((p): p is string => !!p);
   return parts.length ? parts.join(' ').slice(0, 1000) : null;
 }
+
+const strip = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+/**
+ * O contato pediu resposta em áudio? Só olha o texto da mensagem (o agente não transcreve áudios).
+ * Ex.: "me manda um áudio", "pode falar comigo?", "responde por voz".
+ */
+export function contactWantsAudio(text: string): boolean {
+  const t = strip(text);
+  return (
+    /\b(audio|audios)\b/.test(t) ||
+    /mensagem de voz|nota de voz|por voz|em voz|fala comigo|falar comigo|me fala|ouvir sua voz|escutar sua voz/.test(
+      t,
+    )
+  );
+}

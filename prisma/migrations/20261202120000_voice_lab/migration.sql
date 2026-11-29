@@ -1,5 +1,5 @@
 -- CreateEnum
-CREATE TYPE "AiVoiceReplyMode" AS ENUM ('NEVER', 'ALWAYS', 'ON_CONTACT_AUDIO');
+CREATE TYPE "AiVoiceReplyMode" AS ENUM ('NEVER', 'ALWAYS', 'ON_REQUEST');
 
 -- CreateEnum
 CREATE TYPE "VoiceProfileKind" AS ENUM ('PRESET', 'CLONE');

@@ -158,6 +158,7 @@ export function snapshotOf(agent: AgentFields, persona: AiPersona): AgentSnapsho
 
 const agentInclude = {
   persona: true,
+  voiceProfile: { select: { name: true } },
   publishedVersion: { select: { id: true, number: true, createdAt: true, snapshot: true } },
   accounts: {
     include: {
@@ -202,6 +203,10 @@ function toAgentDTO(a: AgentRow): AgentDTO {
     status: a.status,
     minIntervalSeconds: a.minIntervalSeconds,
     showTyping: a.showTyping,
+    showRecording: a.showRecording,
+    voiceProfileId: a.voiceProfileId,
+    voiceProfileName: a.voiceProfile?.name ?? null,
+    voiceReplyMode: a.voiceReplyMode,
     maxRepliesPerHour: a.maxRepliesPerHour,
     ageGate: a.ageGate,
     publishedVersion: a.publishedVersion
@@ -571,10 +576,27 @@ export async function aiRoutes(app: FastifyInstance) {
     return { agent: toAgentDTO(await loadAgent(id)) };
   });
 
+  /** Voz do agente: precisa existir; resposta em áudio exige uma voz escolhida. */
+  const assertVoice = async (
+    voiceProfileId: string | null | undefined,
+    mode: string | undefined,
+  ) => {
+    if (voiceProfileId) {
+      const p = await prisma.voiceProfile.findUnique({
+        where: { id: voiceProfileId },
+        select: { id: true },
+      });
+      if (!p) throw new AppError(400, 'VOICE_NOT_FOUND', 'Voz não encontrada.');
+    }
+    if (mode && mode !== 'NEVER' && voiceProfileId === null)
+      throw new AppError(400, 'VOICE_REQUIRED', 'Escolha uma voz para responder em áudio.');
+  };
+
   app.post('/ai/agents', auth, async (req, reply) => {
     const input = parse(agentInputSchema, req.body);
     assertAdultContent(input.instructions);
     await assertUsablePersona(input.personaId);
+    await assertVoice(input.voiceProfileId ?? null, input.voiceReplyMode);
     const a = await prisma.aiAgent.create({
       data: { ...input, temperature: input.temperature ?? null },
       include: agentInclude,
@@ -593,8 +615,12 @@ export async function aiRoutes(app: FastifyInstance) {
     const { id } = parse(idParams, req.params);
     const input = parse(agentUpdateSchema, req.body);
     assertAdultContent(input.instructions);
-    await loadAgent(id);
+    const current = await loadAgent(id);
     if (input.personaId) await assertUsablePersona(input.personaId);
+    await assertVoice(
+      input.voiceProfileId === undefined ? current.voiceProfileId : input.voiceProfileId,
+      input.voiceReplyMode ?? current.voiceReplyMode,
+    );
     const a = await prisma.aiAgent.update({ where: { id }, data: input, include: agentInclude });
     await audit(prisma, req, {
       action: 'ai.agent_updated',

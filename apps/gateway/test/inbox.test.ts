@@ -385,6 +385,18 @@ describe('respostas pela Central de Mensagens', () => {
     expect(factory.last(accountId).conn.sent).toHaveLength(0);
   });
 
+  it('presença "gravando áudio" chega ao WhatsApp e falhas não derrubam o envio', async () => {
+    const jid = '5511987654321@s.whatsapp.net';
+    await manager.sendPresence(accountId, jid, 'recording');
+    await manager.sendPresence(accountId, jid, 'paused');
+    expect(factory.last(accountId).conn.presences).toEqual([
+      { jid, state: 'recording' },
+      { jid, state: 'paused' },
+    ]);
+    factory.last(accountId).conn.presenceError = new Error('offline');
+    await expect(manager.sendPresence(accountId, jid, 'recording')).resolves.toBeUndefined();
+  });
+
   it('falha de envio fica registrada e não é reenviada', async () => {
     const p = await pendingReply('x');
     factory.last(accountId).conn.sendError = new Error('timeout');

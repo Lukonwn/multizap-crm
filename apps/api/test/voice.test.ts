@@ -21,6 +21,11 @@ const fakeFetch = (async (url: string) => {
     catalogCalls++;
     return new Response(catalog, { headers: { 'content-type': 'application/json' } });
   }
+  if (String(url).includes('/generation?id=')) {
+    return String(url).includes('gen-miss')
+      ? new Response('{}', { status: 404 })
+      : new Response(JSON.stringify({ data: { total_cost: 0.003 } }));
+  }
   return new Response('{}', { status: 404 });
 }) as unknown as typeof fetch;
 
@@ -450,5 +455,162 @@ describe('geração de áudio (API)', () => {
     await req('DELETE', `/voice/profiles/${p2}?generations=delete`);
     expect(await prisma.voiceGeneration.count({ where: { id: id2 } })).toBe(0);
     expect(await storage.exists(key2)).toBe(false);
+  });
+});
+
+describe('configurações de voz dos agentes', () => {
+  async function agent() {
+    const persona = await prisma.aiPersona.create({ data: { name: 'Marina' } });
+    return prisma.aiAgent.create({
+      data: { name: 'Atendente', personaId: persona.id, model: 'openai/gpt-4o-mini' },
+    });
+  }
+  const preset = async () =>
+    (
+      await req('POST', '/voice/profiles', {
+        name: 'Kore',
+        kind: 'PRESET',
+        modelId: 'google/gemini-3.8-flash-tts',
+        presetVoice: 'Kore',
+      })
+    ).json().profile.id as string;
+
+  it('"gravando áudio" vem ligado nos agentes (existentes e novos) e é independente de "digitando"', async () => {
+    const a = await agent();
+    const got = (await req('GET', `/ai/agents/${a.id}`)).json().agent;
+    expect(got).toMatchObject({
+      showTyping: true,
+      showRecording: true,
+      voiceProfileId: null,
+      voiceReplyMode: 'NEVER',
+    });
+    const off = await req('PATCH', `/ai/agents/${a.id}`, { showRecording: false });
+    expect(off.json().agent).toMatchObject({ showRecording: false, showTyping: true });
+    const typingOff = await req('PATCH', `/ai/agents/${a.id}`, {
+      showTyping: false,
+      showRecording: true,
+    });
+    expect(typingOff.json().agent).toMatchObject({ showRecording: true, showTyping: false });
+    // outro agente não é afetado
+    const b = await agent();
+    expect((await req('GET', `/ai/agents/${b.id}`)).json().agent.showRecording).toBe(true);
+  });
+
+  it('vincula a voz, exige voz para responder em áudio e a exclusão da voz solta o vínculo', async () => {
+    const a = await agent();
+    expect(
+      (await req('PATCH', `/ai/agents/${a.id}`, { voiceReplyMode: 'ALWAYS' })).statusCode,
+    ).toBe(400);
+    const voiceId = await preset();
+    expect(
+      (await req('PATCH', `/ai/agents/${a.id}`, { voiceProfileId: crypto.randomUUID() }))
+        .statusCode,
+    ).toBe(400);
+    const ok = await req('PATCH', `/ai/agents/${a.id}`, {
+      voiceProfileId: voiceId,
+      voiceReplyMode: 'ON_REQUEST',
+    });
+    expect(ok.json().agent).toMatchObject({
+      voiceProfileId: voiceId,
+      voiceProfileName: 'Kore',
+      voiceReplyMode: 'ON_REQUEST',
+    });
+    // a mesma voz serve vários agentes
+    const b = await agent();
+    expect(
+      (
+        await req('PATCH', `/ai/agents/${b.id}`, {
+          voiceProfileId: voiceId,
+          voiceReplyMode: 'ALWAYS',
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await req('GET', `/voice/profiles/${voiceId}`)).json().profile.agentCount).toBe(2);
+    await req('DELETE', `/voice/profiles/${voiceId}`);
+    const after = await prisma.aiAgent.findUniqueOrThrow({ where: { id: a.id } });
+    expect(after.voiceProfileId).toBeNull();
+  });
+});
+
+describe('consumo e custos', () => {
+  async function seed() {
+    const p = await prisma.voiceProfile.create({
+      data: {
+        name: 'Kore',
+        kind: 'PRESET',
+        modelId: 'google/gemini-3.8-flash-tts',
+        presetVoice: 'Kore',
+        settings: {},
+      },
+    });
+    const base = { profileId: p.id, modelId: 'google/gemini-3.8-flash-tts', inputChars: 100 };
+    await prisma.voiceGeneration.create({
+      data: {
+        ...base,
+        name: 'a',
+        status: 'DONE',
+        costUsd: 0.01,
+        costConfirmed: true,
+        providerGenerationId: 'gen-a',
+      },
+    });
+    await prisma.voiceGeneration.create({
+      data: {
+        ...base,
+        name: 'b',
+        status: 'DONE',
+        providerGenerationId: 'gen-b',
+        options: { generationIds: ['gen-b'] },
+      },
+    });
+    await prisma.voiceGeneration.create({
+      data: {
+        ...base,
+        name: 'c',
+        status: 'DONE',
+        providerGenerationId: 'gen-miss',
+        options: { generationIds: ['gen-miss'] },
+      },
+    });
+    await prisma.voiceGeneration.create({
+      data: { ...base, name: 'd', status: 'FAILED', error: 'Sem créditos' },
+    });
+    await prisma.voiceGeneration.create({
+      data: {
+        ...base,
+        name: 'antiga',
+        status: 'DONE',
+        costUsd: 5,
+        costConfirmed: true,
+        createdAt: new Date(Date.now() - 60 * 86_400_000),
+      },
+    });
+  }
+
+  it('soma só o custo confirmado, mostra falhas e não estima o que a OpenRouter não informou', async () => {
+    await seed();
+    const r = (await req('GET', '/voice/costs?days=30')).json();
+    expect(r.total).toMatchObject({ generations: 4, failed: 1, chars: 400, unconfirmed: 2 });
+    expect(r.total.costUsd).toBeCloseTo(0.01, 6); // a geração antiga (fora do período) não entra
+    expect(r.byModel[0]).toMatchObject({
+      modelId: 'google/gemini-3.8-flash-tts',
+      modelName: 'Google: Gemini 3.8 Flash TTS',
+    });
+    expect(r.byVoice[0]).toMatchObject({ name: 'Kore', generations: 4 });
+    expect(r.byDay).toHaveLength(1);
+    expect(r.failures[0]).toMatchObject({ name: 'd', error: 'Sem créditos' });
+    expect(r.requests).toHaveLength(4);
+    expect(r.note).toMatch(/nada é estimado/);
+    expect((await req('GET', '/voice/costs?days=90')).json().total.generations).toBe(5);
+  });
+
+  it('confirma custos pendentes pelos identificadores de geração da OpenRouter', async () => {
+    await seed();
+    await req('PUT', '/ai/settings', { apiKey: 'sk-or-v1-1234567890abcdef' });
+    const r = (await req('POST', '/voice/costs/refresh')).json();
+    expect(r).toEqual({ checked: 2, confirmed: 1 }); // gen-miss ainda sem custo: continua pendente
+    const total = (await req('GET', '/voice/costs?days=30')).json().total;
+    expect(total.costUsd).toBeCloseTo(0.013, 6);
+    expect(total.unconfirmed).toBe(1);
   });
 });

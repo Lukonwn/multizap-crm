@@ -179,12 +179,18 @@ describe('limpeza de rascunhos de mídia', () => {
     await mk('draft-old', { createdAt: old });
     await mk('draft-new', {});
     await mk('sent-old', { createdAt: old, consumedAt: old });
+    const stuck = await prisma.voiceGeneration.create({
+      data: { name: 'presa', modelId: 'm/x', status: 'PROCESSING', createdAt: old },
+    });
     const r = await new CleanupService(prisma, storage, DEFAULT_CLEANUP).run();
     expect(r.mediaDraftsRemoved).toBe(1);
     expect(await storage.exists('media/out/draft-old.ogg')).toBe(false);
     expect(await storage.exists('media/out/draft-new.ogg')).toBe(true);
     expect(await storage.exists('media/out/sent-old.ogg')).toBe(true);
     expect(await prisma.mediaUpload.count()).toBe(2);
+    expect(
+      await prisma.voiceGeneration.findUniqueOrThrow({ where: { id: stuck.id } }),
+    ).toMatchObject({ status: 'FAILED', error: expect.stringMatching(/interrompida/) });
   });
 });
 

@@ -1406,7 +1406,7 @@ model MediaUpload {
 enum AiVoiceReplyMode {
   NEVER // só texto
   ALWAYS // sempre em áudio
-  ON_CONTACT_AUDIO // em áudio quando o contato mandou áudio
+  ON_REQUEST // em áudio quando o contato pede áudio
 }
 
 enum VoiceProfileKind {

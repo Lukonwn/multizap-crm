@@ -22,7 +22,12 @@ export type GatewayCommand =
   /** Envio de um item entregável já liberado (aprovação e pagamento conferidos pela API/worker). */
   | { type: 'send-delivery'; accountId: string; deliveryId: string }
   /** "Digitando…" enquanto o agente gera a resposta (somente durante a geração real). */
-  | { type: 'send-presence'; accountId: string; jid: string; state: 'composing' | 'paused' };
+  | {
+      type: 'send-presence';
+      accountId: string;
+      jid: string;
+      state: 'composing' | 'recording' | 'paused';
+    };
 
 export type PairingState =
   | { kind: 'starting'; method: 'qr' | 'pairing-code'; at: number }

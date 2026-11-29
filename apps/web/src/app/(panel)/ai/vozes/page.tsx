@@ -1,12 +1,13 @@
 'use client';
 import { useState } from 'react';
 import { Segmented } from '@multizap/ui';
+import { CostsTab } from '@/components/voice/costs-tab';
 import { ConversionTab } from '@/components/voice/conversion-tab';
 import { GeneratorTab } from '@/components/voice/generator-tab';
 import { LibraryTab } from '@/components/voice/library-tab';
 import { VoicesTab } from '@/components/voice/voices-tab';
 
-type Tab = 'vozes' | 'gerador' | 'audios' | 'conversao';
+type Tab = 'vozes' | 'gerador' | 'audios' | 'conversao' | 'custos';
 
 export default function VoiceLabPage() {
   const [tab, setTab] = useState<Tab>('vozes');
@@ -21,6 +22,7 @@ export default function VoiceLabPage() {
           { value: 'gerador', label: 'Gerador de áudio' },
           { value: 'audios', label: 'Biblioteca de áudios' },
           { value: 'conversao', label: 'Conversão de voz' },
+          { value: 'custos', label: 'Custos' },
         ]}
       />
       {tab === 'vozes' && (
@@ -36,6 +38,7 @@ export default function VoiceLabPage() {
       )}
       {tab === 'audios' && <LibraryTab />}
       {tab === 'conversao' && <ConversionTab />}
+      {tab === 'custos' && <CostsTab />}
     </div>
   );
 }

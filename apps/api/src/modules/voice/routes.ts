@@ -24,7 +24,7 @@ import { streamToBuffer } from '@multizap/storage';
 import { AppError, Errors } from '../../lib/errors';
 import { parse } from '../../lib/validate';
 import { audit } from '../audit/service';
-import { openRouterFailure } from '../ai/client';
+import { loadOpenRouterClient, openRouterFailure } from '../ai/client';
 import {
   clearSpeechModelsCache,
   getSpeechModel,
@@ -775,6 +775,138 @@ export async function voiceRoutes(app: FastifyInstance) {
         throw new AppError(MEDIA_STATUS[err.code], `MEDIA_${err.code}`, err.message);
       throw err;
     }
+  });
+
+  // ─── Consumo e custos ───
+
+  const dayKey = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: app.config.reportsTimezone }).format(d);
+
+  app.get('/voice/costs', auth, async (req) => {
+    const { days } = parse(
+      z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }),
+      req.query,
+    );
+    const since = new Date(Date.now() - days * 86_400_000);
+    const rows = await prisma.voiceGeneration.findMany({
+      where: { createdAt: { gte: since } },
+      include: { profile: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 5000,
+    });
+    const models = await getSpeechModels(app).catch(() => [] as SpeechModel[]);
+    const nameOf = (id: string) => models.find((m) => m.id === id)?.name ?? id;
+    type Agg = {
+      generations: number;
+      failed: number;
+      chars: number;
+      costUsd: number;
+      unconfirmed: number;
+    };
+    const blank = (): Agg => ({ generations: 0, failed: 0, chars: 0, costUsd: 0, unconfirmed: 0 });
+    const add = (a: Agg, g: (typeof rows)[number]) => {
+      a.generations++;
+      a.chars += g.inputChars;
+      if (g.status === 'FAILED') a.failed++;
+      if (g.status === 'DONE') {
+        if (g.costConfirmed && g.costUsd !== null) a.costUsd += Number(g.costUsd);
+        else a.unconfirmed++;
+      }
+    };
+    const total = blank();
+    const byModel = new Map<string, Agg>();
+    const byVoice = new Map<string, Agg & { name: string }>();
+    const byDay = new Map<string, Agg>();
+    for (const g of rows) {
+      add(total, g);
+      const m = byModel.get(g.modelId) ?? blank();
+      add(m, g);
+      byModel.set(g.modelId, m);
+      const vKey = g.profileId ?? 'deleted';
+      const v = byVoice.get(vKey) ?? { ...blank(), name: g.profile?.name ?? 'Voz excluída' };
+      add(v, g);
+      byVoice.set(vKey, v);
+      const dk = dayKey(g.createdAt);
+      const d = byDay.get(dk) ?? blank();
+      add(d, g);
+      byDay.set(dk, d);
+    }
+    return {
+      days,
+      total,
+      byModel: [...byModel]
+        .map(([id, a]) => ({ modelId: id, modelName: nameOf(id), ...a }))
+        .sort((a, b) => b.costUsd - a.costUsd),
+      byVoice: [...byVoice]
+        .map(([id, a]) => ({ profileId: id === 'deleted' ? null : id, ...a }))
+        .sort((a, b) => b.costUsd - a.costUsd),
+      byDay: [...byDay]
+        .map(([date, a]) => ({ date, ...a }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+      failures: rows
+        .filter((g) => g.status === 'FAILED')
+        .slice(0, 20)
+        .map((g) => ({
+          id: g.id,
+          name: g.name,
+          modelId: g.modelId,
+          error: g.error,
+          createdAt: g.createdAt.toISOString(),
+        })),
+      requests: rows.slice(0, 50).map((g) => ({
+        id: g.id,
+        name: g.name,
+        voice: g.profile?.name ?? null,
+        modelId: g.modelId,
+        status: g.status,
+        source: g.source,
+        chars: g.inputChars,
+        costUsd: g.costUsd === null ? null : Number(g.costUsd),
+        costConfirmed: g.costConfirmed,
+        providerGenerationId: g.providerGenerationId,
+        createdAt: g.createdAt.toISOString(),
+      })),
+      note: 'Só entra no custo o valor confirmado pela OpenRouter (total_cost). Gerações sem valor aparecem como “custo não informado”; nada é estimado.',
+    };
+  });
+
+  /** Confirma na OpenRouter o custo das gerações recentes que ainda não o informaram. */
+  app.post('/voice/costs/refresh', auth, async () => {
+    const client = await loadOpenRouterClient(app).catch(openRouterFailure);
+    const pending = await prisma.voiceGeneration.findMany({
+      where: {
+        status: 'DONE',
+        costConfirmed: false,
+        providerGenerationId: { not: null },
+        createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) },
+      },
+      take: 40,
+      orderBy: { createdAt: 'desc' },
+    });
+    let confirmed = 0;
+    for (const g of pending) {
+      const ids = (
+        (g.options as { generationIds?: string[] })?.generationIds ?? [g.providerGenerationId!]
+      ).filter(Boolean);
+      let total = 0;
+      let ok = ids.length > 0;
+      for (const id of ids) {
+        const c = await client.generationCost(id).catch(() => null);
+        if (c === null) {
+          ok = false;
+          break;
+        }
+        total += c;
+      }
+      if (ok) {
+        await prisma.voiceGeneration.update({
+          where: { id: g.id },
+          data: { costUsd: total, costConfirmed: true },
+        });
+        confirmed++;
+      }
+    }
+    return { checked: pending.length, confirmed };
   });
 
   // ─── Conversão de voz (adaptador independente; sem provedor ativo) ───

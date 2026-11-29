@@ -51,6 +51,12 @@ export class FakeConn implements WaConnection {
   }
   sent: { jid: string; text: string; hasImage: boolean; media?: OutgoingMessage['media'] }[] = [];
   sendError: Error | null = null;
+  presences: { jid: string; state: string }[] = [];
+  presenceError: Error | null = null;
+  async sendPresence(jid: string, state: 'composing' | 'recording' | 'paused') {
+    if (this.presenceError) throw this.presenceError;
+    this.presences.push({ jid, state });
+  }
   async sendMessage(jid: string, m: OutgoingMessage) {
     if (this.sendError) throw this.sendError;
     this.sent.push({ jid, text: m.text, hasImage: !!m.image, media: m.media });

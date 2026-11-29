@@ -105,6 +105,17 @@ export class CleanupService {
       await this.prisma.mediaUpload.delete({ where: { id: d.id } }).catch(() => undefined);
     }
 
+    // 3c. Gerações de voz presas em "gerando" (worker reiniciado no meio): viram erro com aviso,
+    // para o administrador tentar de novo (nunca são reprocessadas sozinhas: custam dinheiro).
+    await this.prisma.voiceGeneration.updateMany({
+      where: { status: 'PROCESSING', createdAt: { lt: new Date(Date.now() - 15 * 60_000) } },
+      data: {
+        status: 'FAILED',
+        error: 'A geração foi interrompida (reinício do serviço). Tente de novo.',
+        completedAt: new Date(),
+      },
+    });
+
     // 4. Sessões expiradas ou encerradas, eventos antigos e notificações resolvidas.
     const sessions = await this.prisma.adminSession.deleteMany({
       where: { OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { lt: daysAgo(1) } }] },

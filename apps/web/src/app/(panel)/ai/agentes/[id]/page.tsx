@@ -27,6 +27,7 @@ import {
   Spinner,
 } from '@multizap/ui';
 import { ApiError } from '@/lib/api';
+import { useVoiceProfiles } from '@/lib/voice';
 import { STATUS_TONE, useAccounts } from '@/lib/accounts';
 import { formatDateTime } from '@/lib/format';
 import {
@@ -516,12 +517,19 @@ function OperationCard({ agent }: { agent: AgentDTO }) {
   const save = useAiMutation();
   const [interval, setIntervalSecs] = useState(String(agent.minIntervalSeconds));
   const [typing, setTyping] = useState(agent.showTyping);
+  const [recording, setRecording] = useState(agent.showRecording);
+  const [voiceId, setVoiceId] = useState(agent.voiceProfileId ?? '');
+  const [voiceMode, setVoiceMode] = useState(agent.voiceReplyMode);
+  const voices = useVoiceProfiles();
   const [limit, setLimit] = useState(String(agent.maxRepliesPerHour));
   const [ageGate, setAgeGate] = useState(agent.ageGate);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     setIntervalSecs(String(agent.minIntervalSeconds));
     setTyping(agent.showTyping);
+    setRecording(agent.showRecording);
+    setVoiceId(agent.voiceProfileId ?? '');
+    setVoiceMode(agent.voiceReplyMode);
     setLimit(String(agent.maxRepliesPerHour));
     setAgeGate(agent.ageGate);
   }, [agent]);
@@ -590,6 +598,25 @@ function OperationCard({ agent }: { agent: AgentDTO }) {
         <label className="flex items-start gap-2 text-sm text-fg">
           <input
             type="checkbox"
+            checked={recording}
+            onChange={(e) => {
+              setSaved(false);
+              setRecording(e.target.checked);
+            }}
+            className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]"
+          />
+          <span>
+            Mostrar “gravando áudio” ao contato
+            <span className="block text-xs text-subtle">
+              Quando o agente estiver preparando e enviando uma resposta em áudio, mostra ao contato
+              o indicador de gravação de áudio do WhatsApp, quando suportado pela integração. Só
+              aparece durante a geração real do áudio, nunca em respostas só de texto.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm text-fg">
+          <input
+            type="checkbox"
             checked={ageGate}
             onChange={(e) => {
               setSaved(false);
@@ -605,6 +632,50 @@ function OperationCard({ agent }: { agent: AgentDTO }) {
             </span>
           </span>
         </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field
+            label="Voz para respostas em áudio"
+            htmlFor="op-voice"
+            hint="Vozes do Laboratório de Vozes. A voz já cadastrada é reutilizada, sem clonar de novo."
+          >
+            <Select
+              id="op-voice"
+              value={voiceId}
+              onChange={(e) => {
+                setSaved(false);
+                setVoiceId(e.target.value);
+                if (!e.target.value) setVoiceMode('NEVER');
+              }}
+            >
+              <option value="">Nenhuma (só texto)</option>
+              {voices.data?.items.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                  {v.status !== 'READY' ? ' (indisponível)' : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label="Quando responder em áudio"
+            htmlFor="op-voice-mode"
+            hint="Só no modo automático. No modo de revisão o rascunho continua em texto."
+          >
+            <Select
+              id="op-voice-mode"
+              value={voiceMode}
+              disabled={!voiceId}
+              onChange={(e) => {
+                setSaved(false);
+                setVoiceMode(e.target.value as typeof voiceMode);
+              }}
+            >
+              <option value="NEVER">Nunca (só texto)</option>
+              <option value="ON_REQUEST">Quando o contato pedir áudio</option>
+              <option value="ALWAYS">Sempre</option>
+            </Select>
+          </Field>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button
             variant="secondary"
@@ -618,6 +689,9 @@ function OperationCard({ agent }: { agent: AgentDTO }) {
                     minIntervalSeconds: Number(interval),
                     maxRepliesPerHour: Number(limit),
                     showTyping: typing,
+                    showRecording: recording,
+                    voiceProfileId: voiceId || null,
+                    voiceReplyMode: voiceId ? voiceMode : 'NEVER',
                     ageGate,
                   },
                 },

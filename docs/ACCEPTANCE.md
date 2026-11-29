@@ -39,6 +39,10 @@ O CI roda, a cada push: formatação, checagem de tipos, 571 testes de unidade e
 
 ## Limitações conhecidas
 
+- **Laboratório de Vozes:** o Gemini 3.8 Flash TTS usa vozes prontas e **não clona**; a clonagem vale para os modelos que
+  o catálogo da OpenRouter marca com áudio de referência. **Conversão de voz para voz não existe na OpenRouter**: a aba
+  mostra "indisponível" (ver [ADR 0009](adr/0009-laboratorio-de-vozes.md)). Agentes respondem em áudio só no modo automático.
+
 - **WhatsApp real não testado neste ambiente** (sem rede até o WhatsApp). Pareamento por QR e por código, envio, recebimento e restauração de sessão foram verificados com o código real do gateway e uma conexão simulada. Validar no primeiro deploy.
 - **Railway Bucket real não testado.** Os testes usam o driver local, com a mesma interface.
 - Vídeos e documentos recebidos aparecem identificados pelo tipo; imagens e áudios são baixados para o bucket e podem ser baixados pelo painel (mídias antigas que saíram do bucket mostram aviso). Ver [ADR 0008](adr/0008-midias-imagem-e-voz.md).

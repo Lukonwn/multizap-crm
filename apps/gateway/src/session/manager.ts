@@ -142,10 +142,14 @@ export class SessionManager {
   }
 
   /**
-   * "Digitando…" enquanto o agente de IA gera a resposta. Melhor esforço: se a instância não
+   * "Digitando…" / "gravando áudio…" enquanto o agente de IA gera a resposta. Melhor esforço: se a instância não
    * estiver conectada ou o envio falhar, simplesmente não mostra.
    */
-  async sendPresence(accountId: string, jid: string, state: 'composing' | 'paused'): Promise<void> {
+  async sendPresence(
+    accountId: string,
+    jid: string,
+    state: 'composing' | 'recording' | 'paused',
+  ): Promise<void> {
     const s = this.sessions.get(accountId);
     if (!s?.open || !s.conn?.sendPresence) return;
     try {

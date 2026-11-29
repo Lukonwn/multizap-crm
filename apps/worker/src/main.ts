@@ -150,8 +150,18 @@ const gatewayQueue = new Queue<GatewayCommand>(GATEWAY_QUEUE, {
   prefix,
   defaultJobOptions: { removeOnComplete: 200, removeOnFail: 500, attempts: 1 },
 });
+// Laboratório de Vozes (geração de fala e respostas em áudio dos agentes).
+const voiceGenerator = new VoiceGenerator({
+  prisma,
+  storage,
+  cipher: aiCipher,
+  appUrl: process.env.WEB_ORIGIN,
+  log,
+});
 const responder = new AiResponder({
   prisma,
+  voice: voiceGenerator,
+  storage,
   cipher: aiCipher,
   gateway: { send: (cmd) => gatewayQueue.add(cmd.type, cmd) },
   appUrl: process.env.WEB_ORIGIN,
@@ -203,14 +213,6 @@ generatorWorker.on('failed', (job, err) => {
   log('Gerador de Persona falhou', { generationId: job?.data.generationId, err: err.message });
 });
 
-// Laboratório de Vozes: gera a fala com a OpenRouter e guarda o áudio no bucket.
-const voiceGenerator = new VoiceGenerator({
-  prisma,
-  storage,
-  cipher: aiCipher,
-  appUrl: process.env.WEB_ORIGIN,
-  log,
-});
 const voiceWorker = new Worker<VoiceJob>(
   VOICE_QUEUE,
   async (job) => {

@@ -19,7 +19,7 @@ import {
   Select,
   Spinner,
 } from '@multizap/ui';
-import { ApiError } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { AUDIO_ACCEPT, formatDuration } from '@/lib/media';
 import {
   generationFileUrl,
@@ -442,6 +442,39 @@ function SampleModal({ profile, onClose }: { profile: VoiceProfileDTO; onClose: 
   );
 }
 
+/** Teste de conexão com a OpenRouter (a chave fica em MultiZap AI → Configurações). */
+function ConnectionTest() {
+  const [state, setState] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const test = async () => {
+    setBusy(true);
+    setState(null);
+    try {
+      const r = await api<{ ok: boolean; error?: string }>('/ai/settings/test', { method: 'POST' });
+      setState({
+        ok: r.ok,
+        text: r.ok ? 'Conexão com a OpenRouter funcionando.' : (r.error ?? 'Falha.'),
+      });
+    } catch (err) {
+      setState({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" size="sm" loading={busy} onClick={() => void test()}>
+        Testar conexão
+      </Button>
+      {state && (
+        <span className={state.ok ? 'text-xs text-success' : 'text-xs text-danger'} role="status">
+          {state.text}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function VoicesTab({ onGenerate }: { onGenerate: (profileId: string) => void }) {
   const models = useVoiceModels();
   const profiles = useVoiceProfiles();
@@ -467,9 +500,12 @@ export function VoicesTab({ onGenerate }: { onGenerate: (profileId: string) => v
         <p className="text-sm text-muted">
           Vozes reutilizáveis em qualquer agente. Clone só a sua voz ou a de quem autorizou.
         </p>
-        <Button onClick={() => setEdit('new')} disabled={!models.data}>
-          <Plus className="h-4 w-4" aria-hidden /> Adicionar voz
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ConnectionTest />
+          <Button onClick={() => setEdit('new')} disabled={!models.data}>
+            <Plus className="h-4 w-4" aria-hidden /> Adicionar voz
+          </Button>
+        </div>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       {items.length === 0 ? (

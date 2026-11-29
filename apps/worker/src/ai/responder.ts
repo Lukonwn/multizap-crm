@@ -13,6 +13,7 @@ import {
   MINOR_NOTICE,
   OpenRouterClient,
   OpenRouterError,
+  contactWantsAudio,
   buildMessages,
   buildSearchQuery,
   buildSystemPrompt,
@@ -37,6 +38,9 @@ import {
   type GatewayCommand,
 } from '@multizap/shared';
 import type { CredentialCipher } from '@multizap/shared/crypto';
+import { convertToVoiceNote } from '@multizap/media';
+import type { StorageDriver } from '@multizap/storage';
+import type { VoiceGenerator } from '../voice/generator';
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -62,8 +66,19 @@ const MEMORY_EVERY = 12;
 const MAX_INTERVAL_WAIT_MS = 120_000;
 const HOUR = 3_600_000;
 
+interface VoiceOut {
+  key: string;
+  mimeType: string;
+  seconds: number;
+  size: number;
+  fileName: string;
+}
+
 export interface ResponderDeps {
   prisma: PrismaClient;
+  /** Laboratório de Vozes: sem ele (ou sem armazenamento) o agente responde sempre em texto. */
+  voice?: VoiceGenerator;
+  storage?: StorageDriver;
   cipher: CredentialCipher | null;
   gateway: { send(cmd: GatewayCommand): Promise<unknown> };
   fetchImpl?: typeof fetch;
@@ -419,56 +434,90 @@ export class AiResponder {
     });
     if (!stillActive) return skip('Agente pausado durante a resposta');
 
-    let sentMessageId: string;
+    // Resposta em áudio (voz do agente): só em modo automático e só se a regra do agente pedir.
+    let recordingShown = false;
     try {
-      sentMessageId = await prisma.$transaction(async (tx) => {
-        const sentAt = new Date(this.now());
-        const m = await tx.message.create({
-          data: {
-            accountId: conv.accountId,
-            conversationId: conv.id,
-            providerMessageId: `pending:${randomUUID()}`,
-            direction: 'OUTBOUND',
-            type: 'text',
-            body: reply,
-            status: 'PENDING',
-            sentAt,
-          },
+      let voiceOut: VoiceOut | null = null;
+      if (this.wantsVoice(agent, msg)) {
+        if (agent.showRecording) {
+          await this.presence(conv.accountId, jid, 'recording');
+          recordingShown = true;
+        }
+        voiceOut = await this.makeVoiceReply(agent, conv.id, msg.id, reply);
+        if (voiceOut) {
+          const newest = await prisma.message.findFirst({
+            where: { conversationId: conv.id, direction: 'INBOUND' },
+            orderBy: [{ sentAt: 'desc' }, { createdAt: 'desc' }],
+            select: { id: true },
+          });
+          if (newest?.id !== msg.id) return skip('Chegou outra mensagem durante a resposta');
+        } else if (recordingShown) {
+          // Falhou ou o modelo não ficou disponível: responde em texto e encerra o indicador.
+          await this.presence(conv.accountId, jid, 'paused');
+          recordingShown = false;
+        }
+      }
+      let sentMessageId: string;
+      try {
+        sentMessageId = await prisma.$transaction(async (tx) => {
+          const sentAt = new Date(this.now());
+          const m = await tx.message.create({
+            data: {
+              accountId: conv.accountId,
+              conversationId: conv.id,
+              providerMessageId: `pending:${randomUUID()}`,
+              direction: 'OUTBOUND',
+              type: voiceOut ? 'audio' : 'text',
+              body: voiceOut ? null : reply,
+              ...(voiceOut && {
+                mediaKey: voiceOut.key,
+                mediaMime: voiceOut.mimeType,
+                mediaSeconds: voiceOut.seconds,
+                mediaSize: voiceOut.size,
+                mediaName: voiceOut.fileName,
+              }),
+              status: 'PENDING',
+              sentAt,
+            },
+          });
+          await tx.aiMessageLink.create({
+            data: { messageId: m.id, agentId: agent.id, source: 'auto' },
+          });
+          await tx.aiDraft.create({
+            data: {
+              conversationId: conv.id,
+              agentId: agent.id,
+              versionId: agent.publishedVersionId,
+              inboundMessageId: msg.id,
+              body: reply,
+              sentBody: reply,
+              sources,
+              status: 'SENT',
+              autoSent: true,
+              messageId: m.id,
+              decidedAt: sentAt,
+            },
+          });
+          await tx.aiConversationState.upsert({
+            where: { conversationId: conv.id },
+            create: { conversationId: conv.id, lastReplyAt: sentAt },
+            update: { lastReplyAt: sentAt, lastSkip: null, lastSkipAt: null },
+          });
+          return m.id;
         });
-        await tx.aiMessageLink.create({
-          data: { messageId: m.id, agentId: agent.id, source: 'auto' },
-        });
-        await tx.aiDraft.create({
-          data: {
-            conversationId: conv.id,
-            agentId: agent.id,
-            versionId: agent.publishedVersionId,
-            inboundMessageId: msg.id,
-            body: reply,
-            sentBody: reply,
-            sources,
-            status: 'SENT',
-            autoSent: true,
-            messageId: m.id,
-            decidedAt: sentAt,
-          },
-        });
-        await tx.aiConversationState.upsert({
-          where: { conversationId: conv.id },
-          create: { conversationId: conv.id, lastReplyAt: sentAt },
-          update: { lastReplyAt: sentAt, lastSkip: null, lastSkipAt: null },
-        });
-        return m.id;
+      } catch (err) {
+        if (isUnique(err)) return { status: 'skipped', reason: 'já respondida' };
+        throw err;
+      }
+      await this.deps.gateway.send({
+        type: 'send-reply',
+        accountId: conv.accountId,
+        messageId: sentMessageId,
       });
-    } catch (err) {
-      if (isUnique(err)) return { status: 'skipped', reason: 'já respondida' };
-      throw err;
+    } finally {
+      // O indicador só vale durante a geração/preparo do áudio: sempre encerrado, com ou sem erro.
+      if (recordingShown) await this.presence(conv.accountId, jid, 'paused');
     }
-    await this.deps.gateway.send({
-      type: 'send-reply',
-      accountId: conv.accountId,
-      messageId: sentMessageId,
-    });
 
     if (wanted)
       await this.startDelivery(conv, agent, msg.id, wanted.id).catch((err) =>
@@ -921,7 +970,164 @@ export class AiResponder {
     });
   }
 
-  private async presence(accountId: string, jid: string, state: 'composing' | 'paused') {
+  /** A regra de resposta em áudio do agente (somente automático e com voz escolhida). */
+  private wantsVoice(
+    agent: { mode: string; voiceProfileId: string | null; voiceReplyMode: string },
+    msg: { body: string | null },
+  ): boolean {
+    if (!this.deps.voice || !this.deps.storage) return false;
+    if (agent.mode !== 'AUTO' || !agent.voiceProfileId) return false;
+    if (agent.voiceReplyMode === 'ALWAYS') return true;
+    return agent.voiceReplyMode === 'ON_REQUEST' && contactWantsAudio(msg.body ?? '');
+  }
+
+  /**
+   * Gera a fala da voz vinculada ao agente (sem clonar de novo: só a geração necessária), converte
+   * para mensagem de voz do WhatsApp e guarda no bucket. Falha = null (o agente responde em texto).
+   */
+  private async makeVoiceReply(
+    agent: { id: string; voiceProfileId: string | null },
+    conversationId: string,
+    inboundMessageId: string,
+    text: string,
+  ): Promise<VoiceOut | null> {
+    const { prisma } = this;
+    const vg = this.deps.voice!;
+    const storage = this.deps.storage!;
+    const dedupeKey = `agent:${inboundMessageId}`;
+    let generationId: string | null = null;
+    let wavKey: string | null = null;
+    let oggKey: string | null = null;
+    const fail = async (message: string, err?: unknown) => {
+      if (generationId)
+        await prisma.voiceGeneration
+          .update({
+            where: { id: generationId },
+            data: { status: 'FAILED', error: message.slice(0, 300), completedAt: new Date() },
+          })
+          .catch(() => undefined);
+      if (wavKey) await storage.delete(wavKey).catch(() => undefined);
+      if (oggKey) await storage.delete(oggKey).catch(() => undefined);
+      await this.event(agent.id, 'AGENT', 'warn', `Resposta em áudio não gerada: ${message}`, {
+        conversationId,
+      });
+      this.log('Resposta em áudio falhou', { agentId: agent.id, err: String(err ?? message) });
+      return null;
+    };
+    try {
+      const profile = await prisma.voiceProfile.findUnique({
+        where: { id: agent.voiceProfileId! },
+        include: { references: { orderBy: { position: 'asc' } } },
+      });
+      if (!profile) return await fail('a voz do agente foi excluída');
+      const setting = await prisma.voiceModelSetting.findUnique({
+        where: { modelId: profile.modelId },
+      });
+      if (setting && !setting.enabled) return await fail('o modelo de voz foi desativado');
+      const client = await vg.client();
+      const model = (await client.speechModels()).find((m) => m.id === profile.modelId);
+      if (!model) return await fail('o modelo de voz saiu do catálogo');
+      try {
+        const g = await prisma.voiceGeneration.create({
+          data: {
+            profileId: profile.id,
+            name: `Resposta — ${text.slice(0, 40)}`,
+            modelId: profile.modelId,
+            text,
+            source: 'agent',
+            agentId: agent.id,
+            status: 'PROCESSING',
+            attempts: 1,
+            dedupeKey,
+            inputChars: text.length,
+            events: { create: { type: 'STARTED', details: { conversationId } } },
+          },
+        });
+        generationId = g.id;
+      } catch (err) {
+        if (isUnique(err)) return null; // este pedido já foi gerado
+        throw err;
+      }
+      const out = await vg.synthesize(client, {
+        profile,
+        model,
+        defaultVoice: setting?.defaultVoice,
+        defaultInstructions: setting?.defaultInstructions,
+        text,
+      });
+      const note = await convertToVoiceNote(out.wav, {
+        maxAudioBytes: Math.max(16 * 1024 * 1024, out.wav.length),
+        maxAudioSeconds: 15 * 60,
+      });
+      wavKey = `voices/gen/${generationId}.wav`;
+      oggKey = `media/out/${randomUUID()}.ogg`;
+      await storage.put(wavKey, out.wav, { contentType: 'audio/wav' });
+      await storage.put(oggKey, note.buffer, { contentType: 'audio/ogg' });
+      const upload = await prisma.mediaUpload.create({
+        data: {
+          kind: 'VOICE',
+          storageKey: oggKey,
+          mimeType: note.mimeType,
+          fileName: 'resposta.ogg',
+          size: note.size,
+          seconds: note.seconds,
+          waveform: note.waveform,
+          sha256: note.sha256,
+          consumedAt: new Date(),
+        },
+      });
+      await prisma.voiceGeneration.update({
+        where: { id: generationId },
+        data: {
+          status: 'DONE',
+          storageKey: wavKey,
+          mimeType: 'audio/wav',
+          format: 'wav',
+          size: out.wav.length,
+          seconds: note.seconds,
+          mediaUploadId: upload.id,
+          providerGenerationId: out.generationIds[0] ?? null,
+          options: { generationIds: out.generationIds },
+          latencyMs: out.latencyMs,
+          completedAt: new Date(),
+        },
+      });
+      // O custo real pode demorar a aparecer na OpenRouter: confirma depois, sem atrasar o envio.
+      const gid = generationId;
+      void vg
+        .confirmCost(client, out.generationIds)
+        .then((cost) =>
+          cost === null
+            ? undefined
+            : prisma.voiceGeneration.update({
+                where: { id: gid },
+                data: { costUsd: cost, costConfirmed: true },
+              }),
+        )
+        .catch(() => undefined);
+      return {
+        key: oggKey,
+        mimeType: note.mimeType,
+        seconds: note.seconds,
+        size: note.size,
+        fileName: 'resposta.ogg',
+      };
+    } catch (err) {
+      const msg =
+        err instanceof OpenRouterError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'falha inesperada';
+      return await fail(msg, err);
+    }
+  }
+
+  private async presence(
+    accountId: string,
+    jid: string,
+    state: 'composing' | 'recording' | 'paused',
+  ) {
     try {
       await this.deps.gateway.send({ type: 'send-presence', accountId, jid, state });
     } catch (err) {

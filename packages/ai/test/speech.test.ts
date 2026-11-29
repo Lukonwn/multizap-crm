@@ -5,6 +5,7 @@ import {
   OpenRouterClient,
   OpenRouterError,
   buildInstructions,
+  contactWantsAudio,
   parseSpeechModels,
   pcmSampleRate,
   pickSpeechFormat,
@@ -174,5 +175,20 @@ describe('cliente de fala', () => {
       return new Response(JSON.stringify({ data: { total_cost: 0.0015 } }));
     }) as unknown as typeof fetch);
     expect(await c.generationCost('gen-tts-1')).toBe(0.0015);
+  });
+});
+
+describe('contato pediu áudio?', () => {
+  it('reconhece pedidos de áudio e não confunde com conversa comum', () => {
+    for (const t of [
+      'Pode me mandar um áudio?',
+      'manda um audio pf',
+      'prefiro mensagem de voz',
+      'fala comigo',
+      'queria ouvir sua voz',
+    ])
+      expect(contactWantsAudio(t)).toBe(true);
+    for (const t of ['Quanto custa o café?', 'Qual o horário?', 'Obrigado!'])
+      expect(contactWantsAudio(t)).toBe(false);
   });
 });

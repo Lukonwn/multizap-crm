@@ -2,7 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { createPrisma, type PrismaClient } from '@multizap/database';
 import { CredentialCipher } from '@multizap/shared/crypto';
-import type { ConnEvent, ConnectionFactory, WaConnection } from '../src/session/types';
+import type {
+  ConnEvent,
+  ConnectionFactory,
+  OutgoingMessage,
+  WaConnection,
+} from '../src/session/types';
 
 export function testPrisma(): PrismaClient {
   return createPrisma(process.env.TEST_DATABASE_URL!);
@@ -44,11 +49,11 @@ export class FakeConn implements WaConnection {
   async logout() {
     this.loggedOut = true;
   }
-  sent: { jid: string; text: string; hasImage: boolean }[] = [];
+  sent: { jid: string; text: string; hasImage: boolean; media?: OutgoingMessage['media'] }[] = [];
   sendError: Error | null = null;
-  async sendMessage(jid: string, m: { text: string; image?: Buffer }) {
+  async sendMessage(jid: string, m: OutgoingMessage) {
     if (this.sendError) throw this.sendError;
-    this.sent.push({ jid, text: m.text, hasImage: !!m.image });
+    this.sent.push({ jid, text: m.text, hasImage: !!m.image, media: m.media });
     return { id: `WAMSG${this.sent.length}`, timestamp: Math.floor(Date.now() / 1000) };
   }
 }

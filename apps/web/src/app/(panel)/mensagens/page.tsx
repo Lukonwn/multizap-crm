@@ -16,6 +16,7 @@ import {
   Send,
   XCircle,
   ArrowLeft,
+  Download,
 } from 'lucide-react';
 import {
   CONSENT_LABEL,
@@ -30,6 +31,8 @@ import {
 } from '@multizap/shared';
 import { Alert, Badge, Button, EmptyState, Input, Select, Spinner, cn } from '@multizap/ui';
 import { Avatar } from '@/components/inbox/avatar';
+import { AttachButtons, AttachPreview, useMediaAttach } from '@/components/media/media-attach';
+import { formatDuration } from '@/lib/media';
 import { NewChatModal } from '@/components/inbox/new-chat-modal';
 import { api } from '@/lib/api';
 import { useAccounts } from '@/lib/accounts';
@@ -91,6 +94,7 @@ function OutStatus({ status }: { status: string }) {
 
 function Bubble({ m }: { m: MessageDTO }) {
   const out = m.direction === 'OUTBOUND';
+  const [mediaGone, setMediaGone] = useState(false);
   const label = m.type !== 'text' ? MESSAGE_TYPE_LABEL[m.type] : null;
   // "Outro tipo" com descrição (enquete, evento, aguardando conteúdo...) mostra só a descrição.
   const showLabel = label && !m.hasMedia && !(m.type === 'other' && m.body);
@@ -105,15 +109,35 @@ function Bubble({ m }: { m: MessageDTO }) {
         {m.fromCampaign && (
           <p className="mb-1 text-[10px] uppercase tracking-wider text-accent">Campanha</p>
         )}
-        {m.hasMedia && m.type === 'audio' && (
-          // eslint-disable-next-line jsx-a11y/media-has-caption
-          <audio
-            src={`/api/messages/${m.id}/media`}
-            controls
-            preload="none"
-            className="mb-1 h-10 w-64 max-w-full"
-            aria-label="Mensagem de áudio"
-          />
+        {m.hasMedia && m.type === 'audio' && !mediaGone && (
+          <div className="mb-1 flex items-center gap-2">
+            {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+            <audio
+              src={`/api/messages/${m.id}/media`}
+              controls
+              preload="none"
+              className="h-10 w-64 max-w-full"
+              aria-label="Mensagem de áudio"
+              onError={() => setMediaGone(true)}
+            />
+            <a
+              href={`/api/messages/${m.id}/media?download=1`}
+              download
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-3 hover:text-fg"
+              title="Baixar áudio"
+              aria-label="Baixar áudio"
+            >
+              <Download className="h-4 w-4" />
+            </a>
+          </div>
+        )}
+        {m.hasMedia && m.type === 'audio' && mediaGone && (
+          <p className="text-xs italic text-muted">
+            Esta mídia não está mais disponível para reprodução ou download.
+          </p>
+        )}
+        {m.hasMedia && m.type === 'audio' && !mediaGone && m.mediaSeconds != null && (
+          <p className="text-[10px] text-subtle">Duração {formatDuration(m.mediaSeconds)}</p>
         )}
         {m.hasMedia && m.type !== 'audio' && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -272,6 +296,7 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const attach = useMediaAttach(['image', 'voice']);
   const endRef = useRef<HTMLDivElement>(null);
   const count = messages.data?.items.length ?? 0;
 
@@ -298,12 +323,16 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
   const reply = conv.data.reply;
 
   const send = async () => {
-    if (!text.trim()) return;
+    if (sending || attach.busy || (!text.trim() && !attach.media)) return;
     setSending(true);
     setError(null);
     try {
-      await api(`/conversations/${id}/messages`, { method: 'POST', json: { text } });
+      await api(`/conversations/${id}/messages`, {
+        method: 'POST',
+        json: { text, ...(attach.media && { mediaId: attach.media.id }) },
+      });
       setText('');
+      attach.clear(false);
       await Promise.all([
         messages.refetch(),
         conv.refetch(),
@@ -368,12 +397,25 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
             {error}
           </Alert>
         )}
+        {(attach.busy || attach.media) && reply.allowed && (
+          <AttachPreview state={attach} onRemove={() => attach.clear()} className="mb-2" />
+        )}
+        {attach.error && (
+          <Alert tone="danger" className="mb-2">
+            {attach.error}
+          </Alert>
+        )}
         {!reply.allowed ? (
           <p className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2.5 text-xs text-muted">
             <Info className="h-4 w-4 shrink-0" /> {reply.reason}
           </p>
         ) : (
           <div className="flex items-end gap-2">
+            <AttachButtons
+              kinds={['image', 'voice']}
+              disabled={sending || attach.busy}
+              onPick={(f, k) => void attach.pick(f, k)}
+            />
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -385,14 +427,21 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
               }}
               rows={2}
               maxLength={MAX_MESSAGE_LENGTH}
-              placeholder="Escreva uma resposta (Enter envia, Shift+Enter quebra linha)"
+              placeholder={
+                attach.media?.kind === 'VOICE'
+                  ? 'Mensagem de voz pronta para enviar'
+                  : attach.media
+                    ? 'Legenda (opcional)'
+                    : 'Escreva uma resposta (Enter envia, Shift+Enter quebra linha)'
+              }
+              disabled={attach.media?.kind === 'VOICE'}
               className="flex-1 resize-none rounded-lg border border-border bg-bg-soft px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
               aria-label="Resposta"
             />
             <Button
               onClick={send}
               loading={sending}
-              disabled={!text.trim()}
+              disabled={attach.busy || (!text.trim() && !attach.media)}
               aria-label="Enviar resposta"
             >
               <Send className="h-4 w-4" />

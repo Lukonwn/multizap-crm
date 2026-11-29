@@ -518,6 +518,8 @@ model Campaign {
   body        String?
   linkUrl     String?        @map("link_url")
   assetId     String?        @map("asset_id") @db.Uuid
+  /// Mensagem de voz da campanha (OGG/Opus já convertido, no bucket). Opcional.
+  voiceId     String?        @map("voice_id") @db.Uuid
   audience    Json           @default("{}")
   scheduledAt DateTime?      @map("scheduled_at")
   startedAt   DateTime?      @map("started_at")
@@ -527,6 +529,7 @@ model Campaign {
   updatedAt   DateTime       @updatedAt @map("updated_at")
 
   asset    Asset?            @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  voice    MediaUpload?      @relation(fields: [voiceId], references: [id], onDelete: SetNull)
   accounts CampaignAccount[]
   usages   AssetUsage[]
   metrics  CampaignMetric[]
@@ -653,6 +656,11 @@ model Message {
   type                String           @default("text")
   body                String?
   mediaKey            String?          @map("media_key")
+  /// Metadados da mídia (enviada ou recebida): tipo real, duração (s) e tamanho em bytes.
+  mediaMime           String?          @map("media_mime")
+  mediaSeconds        Int?             @map("media_seconds")
+  mediaSize           Int?             @map("media_size")
+  mediaName           String?          @map("media_name")
   status              MessageStatus
   campaignRecipientId String?          @unique @map("campaign_recipient_id") @db.Uuid
   sentAt              DateTime         @map("sent_at")
@@ -1357,4 +1365,32 @@ model AiPayment {
   delivery AiDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
 
   @@map("ai_payments")
+}
+
+enum MediaKind {
+  IMAGE
+  VOICE
+}
+
+/// Mídia enviada pelo administrador e já validada/convertida (imagem ou mensagem de voz OGG/Opus).
+/// Fica no bucket (sobrevive a reinícios). "consumedAt" nulo = rascunho ainda não usado (limpo após 24h).
+model MediaUpload {
+  id         String    @id @default(uuid()) @db.Uuid
+  kind       MediaKind
+  storageKey String    @map("storage_key")
+  mimeType   String    @map("mime_type")
+  fileName   String    @map("file_name")
+  size       Int
+  seconds    Int?
+  waveform   Json?
+  /// Hash do arquivo original: evita reenvio duplicado do mesmo arquivo.
+  sha256     String
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  campaigns Campaign[]
+
+  @@index([sha256])
+  @@index([consumedAt, createdAt])
+  @@map("media_uploads")
 }

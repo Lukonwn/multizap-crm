@@ -1,4 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LocalStorage } from '@multizap/storage';
 import { LockManager } from '../src/session/lock';
 import { SessionManager } from '../src/session/manager';
 import { CampaignSender } from '../src/campaigns/sender';
@@ -209,5 +213,97 @@ describe('envio assistido (gateway)', () => {
     await Promise.all([sender.send(r.id), sender.send(r.id)]);
     await sender.send(r.id);
     expect(factory.last(accountId).conn.sent).toHaveLength(1);
+  });
+});
+
+describe('campanha com mensagem de voz', () => {
+  let storage: LocalStorage;
+  let vsender: CampaignSender;
+
+  async function withVoice(body: string | null, key = 'media/out/camp.ogg') {
+    storage = new LocalStorage(mkdtempSync(join(tmpdir(), 'mz-camp-')));
+    await storage.put('media/out/camp.ogg', Buffer.from('OggSVOICE'));
+    vsender = new CampaignSender(prisma, storage, manager);
+    const r = await recipient();
+    const up = await prisma.mediaUpload.create({
+      data: {
+        kind: 'VOICE',
+        storageKey: key,
+        mimeType: 'audio/ogg; codecs=opus',
+        fileName: 'oferta.ogg',
+        size: 9,
+        seconds: 12,
+        waveform: [5, 40, 100],
+        sha256: 'b'.repeat(64),
+      },
+    });
+    const child = await prisma.campaignAccount.findFirstOrThrow({
+      where: { id: r.campaignAccountId },
+    });
+    await prisma.campaign.update({
+      where: { id: child.campaignId },
+      data: {
+        voiceId: up.id,
+        ...(body !== null && { body }),
+        ...(body === '' && { linkUrl: null }),
+      },
+    });
+    return r;
+  }
+
+  it('envia o texto e depois a mensagem de voz nativa (ptt), registrando as duas', async () => {
+    const r = await withVoice('Olá, {{primeiro_nome}}!');
+    await vsender.send(r.id);
+    const sent = factory.last(accountId).conn.sent;
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.text).toContain('Olá, Ana!');
+    expect(sent[1]!.media).toMatchObject({
+      kind: 'audio',
+      mimetype: 'audio/ogg; codecs=opus',
+      voice: { seconds: 12, waveform: [5, 40, 100] },
+    });
+    expect(sent[1]!.media?.data.toString()).toBe('OggSVOICE');
+    const msgs = await prisma.message.findMany({ orderBy: { sentAt: 'asc' } });
+    expect(msgs.map((m) => m.type).sort()).toEqual(['audio', 'text']);
+    const audio = msgs.find((m) => m.type === 'audio')!;
+    expect(audio).toMatchObject({ mediaKey: 'media/out/camp.ogg', mediaSeconds: 12 });
+    expect((await prisma.campaignRecipient.findUniqueOrThrow({ where: { id: r.id } })).status).toBe(
+      'SENT',
+    );
+  });
+
+  it('campanha só com voz envia apenas a mensagem de voz', async () => {
+    const r = await withVoice('');
+    await vsender.send(r.id);
+    const sent = factory.last(accountId).conn.sent;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.media?.kind).toBe('audio');
+    const m = await prisma.message.findFirstOrThrow();
+    expect(m).toMatchObject({ type: 'audio', campaignRecipientId: r.id });
+  });
+
+  it('se a voz falhar depois do texto, marca falha e não reenvia o texto', async () => {
+    const r = await withVoice('Oi!');
+    const conn = factory.last(accountId).conn;
+    const original = conn.sendMessage.bind(conn);
+    conn.sendMessage = async (jid, m) => {
+      if (m.media) throw new Error('timeout');
+      return original(jid, m);
+    };
+    await vsender.send(r.id);
+    await vsender.send(r.id);
+    const after = await prisma.campaignRecipient.findUniqueOrThrow({ where: { id: r.id } });
+    expect(after.status).toBe('FAILED');
+    expect(after.error).toMatch(/texto foi enviado, mas a mensagem de voz falhou/);
+    expect(conn.sent).toHaveLength(1);
+  });
+
+  it('áudio ausente no armazenamento falha com aviso e não envia nada', async () => {
+    const r = await withVoice('Oi!', 'media/out/sumiu.ogg');
+    await vsender.send(r.id);
+    const after = await prisma.campaignRecipient.findUniqueOrThrow({ where: { id: r.id } });
+    expect(after).toMatchObject({ status: 'FAILED' });
+    expect(after.error).toMatch(/não está mais disponível/);
+    expect(factory.last(accountId).conn.sent).toHaveLength(0);
   });
 });

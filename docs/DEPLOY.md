@@ -194,3 +194,15 @@ Guarde em local seguro, fora da Railway, uma cópia de `CREDENTIALS_MASTER_KEY` 
 ## MultiZap AI: aviso de pagamento (itens pagos)
 
 Sem variável nova. Em **MultiZap AI → Configurações → Aviso de pagamento**, gere o segredo (mostrado uma vez) e configure o seu sistema de pagamento para enviar um `POST` a `https://<seu-painel>/api/webhooks/ai-payments` com os cabeçalhos `x-multizap-timestamp` e `x-multizap-signature` (HMAC-SHA256 em hexadecimal de `"<timestamp>.<corpo>"`) e o corpo `{ "reference", "status", "amountCents", "externalId" }`. Sem isso, a confirmação de pagamento continua possível manualmente, em Atendimentos.
+
+## Mídias: imagens e mensagens de voz (ffmpeg)
+
+- O serviço **api** converte áudios para mensagem de voz (OGG/Opus) com **ffmpeg**, instalado no
+  `apps/api/Dockerfile` (`apt-get install ffmpeg`). Na Railway não há nada a configurar além do redeploy do `api`
+  a partir do Dockerfile; os demais serviços não precisam de ffmpeg.
+- Confirmação rápida após o deploy: enviar um MP3 pela Central. Se aparecer "Conversão de áudio indisponível neste
+  servidor", o ffmpeg não está na imagem em uso.
+- Variáveis opcionais (serviço `api`): `MAX_MEDIA_IMAGE_MB` (10), `MAX_MEDIA_AUDIO_MB` (16),
+  `MAX_MEDIA_AUDIO_MIN` (15).
+- As mídias ficam no Bucket (`media/out/…`) e sobrevivem a reinícios e deploys. Migration:
+  `20261201120000_media_uploads` (aditiva; reversão em `docs/migrations/`).

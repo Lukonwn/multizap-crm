@@ -157,6 +157,37 @@ describe('limpeza', () => {
   });
 });
 
+describe('limpeza de rascunhos de mídia', () => {
+  it('remove só rascunhos antigos e nunca mídia já enviada ou usada em campanha', async () => {
+    const storage = new LocalStorage(mkdtempSync(join(tmpdir(), 'mz-media-clean-')));
+    const old = new Date(Date.now() - 48 * 3_600_000);
+    const mk = async (name: string, over: { consumedAt?: Date | null; createdAt?: Date }) => {
+      await storage.put(`media/out/${name}.ogg`, Buffer.from('x'));
+      return prisma.mediaUpload.create({
+        data: {
+          kind: 'VOICE',
+          storageKey: `media/out/${name}.ogg`,
+          mimeType: 'audio/ogg; codecs=opus',
+          fileName: `${name}.ogg`,
+          size: 1,
+          seconds: 1,
+          sha256: name.padEnd(64, '0'),
+          ...over,
+        },
+      });
+    };
+    await mk('draft-old', { createdAt: old });
+    await mk('draft-new', {});
+    await mk('sent-old', { createdAt: old, consumedAt: old });
+    const r = await new CleanupService(prisma, storage, DEFAULT_CLEANUP).run();
+    expect(r.mediaDraftsRemoved).toBe(1);
+    expect(await storage.exists('media/out/draft-old.ogg')).toBe(false);
+    expect(await storage.exists('media/out/draft-new.ogg')).toBe(true);
+    expect(await storage.exists('media/out/sent-old.ogg')).toBe(true);
+    expect(await prisma.mediaUpload.count()).toBe(2);
+  });
+});
+
 describe('monitoramento', () => {
   it('notifica e resolve: armazenamento, gateway e bucket de backup', async () => {
     let storageOk = true;

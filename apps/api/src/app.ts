@@ -15,6 +15,7 @@ import { inboxRoutes } from './modules/inbox/routes';
 import { reportRoutes } from './modules/reports/routes';
 import { toolRoutes } from './modules/tools/routes';
 import { assetRoutes } from './modules/assets/routes';
+import { mediaRoutes } from './modules/media/routes';
 import { contactRoutes } from './modules/contacts/routes';
 import { importRoutes } from './modules/imports/routes';
 import type { Redis } from 'ioredis';
@@ -177,6 +178,7 @@ export async function buildApp({
   await app.register(importRoutes);
   await app.register(toolRoutes);
   await app.register(assetRoutes);
+  await app.register(mediaRoutes);
   await app.register(campaignRoutes);
   await app.register(inboxRoutes);
   await app.register(reportRoutes);

@@ -94,6 +94,17 @@ export class CleanupService {
       });
     }
 
+    // 3b. Rascunhos de mídia (imagem/voz preparados e nunca enviados). Mídias enviadas ou
+    // usadas em campanhas (consumedAt) são permanentes: o histórico depende delas.
+    const drafts = await this.prisma.mediaUpload.findMany({
+      where: { consumedAt: null, createdAt: { lt: new Date(orphanCutoff) } },
+      select: { id: true, storageKey: true },
+    });
+    for (const d of drafts) {
+      await safeDelete(d.storageKey);
+      await this.prisma.mediaUpload.delete({ where: { id: d.id } }).catch(() => undefined);
+    }
+
     // 4. Sessões expiradas ou encerradas, eventos antigos e notificações resolvidas.
     const sessions = await this.prisma.adminSession.deleteMany({
       where: { OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { lt: daysAgo(1) } }] },
@@ -110,6 +121,7 @@ export class CleanupService {
       toolJobsExpired: oldJobs.length,
       orphanUploadsRemoved,
       importFilesRemoved: oldImports.length,
+      mediaDraftsRemoved: drafts.length,
       sessionsRemoved: sessions.count,
       eventsRemoved: events.count,
       notificationsRemoved: notifications.count,

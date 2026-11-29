@@ -1,8 +1,8 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { ImagePlus, MessageSquareText, ShieldCheck, Users, X } from 'lucide-react';
+import { ImagePlus, MessageSquareText, Mic, ShieldCheck, Users, X } from 'lucide-react';
 import {
   MAX_MESSAGE_LENGTH,
   SAMPLE_TEMPLATE_VALUES,
@@ -29,7 +29,9 @@ import { api, ApiError } from '@/lib/api';
 import { useAccounts } from '@/lib/accounts';
 import { useCampaignAction } from '@/lib/campaigns';
 import { formatNumber } from '@/lib/format';
+import { AUDIO_ACCEPT, formatDuration } from '@/lib/media';
 import { MessagePreview } from '../assets/message-preview';
+import { AttachPreview, useMediaAttach } from '../media/media-attach';
 import { TagPicker } from '../contacts/tags';
 import { AssetPicker } from './asset-picker';
 
@@ -73,6 +75,11 @@ export function CampaignBuilder({ campaign }: { campaign?: CampaignDTO }) {
   const [image, setImage] = useState<{ id: string; name: string; hasThumbnail: boolean } | null>(
     campaign?.asset ?? null,
   );
+  const voiceAttach = useMediaAttach(['voice']);
+  const voiceInput = useRef<HTMLInputElement>(null);
+  // Voz já salva na campanha (mantida até remover ou substituir).
+  const [savedVoice, setSavedVoice] = useState(campaign?.voice ?? null);
+  const voiceId = voiceAttach.media?.id ?? savedVoice?.id ?? null;
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(() =>
     Object.fromEntries((campaign?.accounts ?? []).map((a) => [a.accountId, { tagIds: a.tagIds }])),
@@ -123,6 +130,7 @@ export function CampaignBuilder({ campaign }: { campaign?: CampaignDTO }) {
       body,
       linkUrl: linkUrl || null,
       assetId: image?.id ?? null,
+      voiceId,
       templateId,
       accounts: Object.entries(selection).map(([accountId, v]) => ({
         accountId,
@@ -216,6 +224,84 @@ export function CampaignBuilder({ campaign }: { campaign?: CampaignDTO }) {
                 inputMode="url"
               />
             </Field>
+            <div>
+              <Label>Mensagem de voz (opcional)</Label>
+              <input
+                ref={voiceInput}
+                type="file"
+                accept={AUDIO_ACCEPT}
+                className="hidden"
+                aria-label="Escolher áudio da campanha"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) {
+                    setSavedVoice(null);
+                    void voiceAttach.pick(f, 'voice');
+                  }
+                }}
+              />
+              {voiceAttach.busy || voiceAttach.media ? (
+                <div className="space-y-2">
+                  <AttachPreview state={voiceAttach} onRemove={() => voiceAttach.clear()} />
+                  {voiceAttach.media && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => voiceInput.current?.click()}
+                    >
+                      <Mic className="h-4 w-4" aria-hidden /> Substituir áudio
+                    </Button>
+                  )}
+                </div>
+              ) : savedVoice ? (
+                <div className="space-y-2 rounded-lg border border-border bg-bg-soft p-2">
+                  <div className="flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm">{savedVoice.fileName}</p>
+                      <p className="text-xs text-muted">
+                        Mensagem de voz · {formatDuration(savedVoice.seconds)}
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => voiceInput.current?.click()}
+                    >
+                      Substituir
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Remover mensagem de voz"
+                      onClick={() => setSavedVoice(null)}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+                  <audio
+                    src={`/api/media/${savedVoice.id}/file`}
+                    controls
+                    preload="metadata"
+                    className="h-9 w-full"
+                    aria-label="Pré-escuta da mensagem de voz"
+                  />
+                </div>
+              ) : (
+                <Button variant="secondary" onClick={() => voiceInput.current?.click()}>
+                  <Mic className="h-4 w-4" aria-hidden /> Enviar áudio (MP3, M4A, WAV, OGG…)
+                </Button>
+              )}
+              {voiceAttach.error && (
+                <p role="alert" className="mt-1.5 text-xs text-danger">
+                  {voiceAttach.error}
+                </p>
+              )}
+              <p className="mt-1.5 text-xs text-subtle">
+                O áudio é convertido e enviado como mensagem de voz, logo depois do texto.
+              </p>
+            </div>
             <div>
               <Label>Imagem (opcional)</Label>
               {image ? (

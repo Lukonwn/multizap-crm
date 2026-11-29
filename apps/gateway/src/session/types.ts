@@ -90,6 +90,8 @@ export interface OutgoingMessage {
     data: Buffer;
     mimetype: string;
     fileName?: string;
+    /** Áudio como mensagem de voz nativa (aparece como gravada no microfone). */
+    voice?: { seconds: number; waveform: number[] };
   };
 }
 

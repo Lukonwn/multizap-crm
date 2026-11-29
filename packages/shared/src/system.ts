@@ -26,6 +26,8 @@ export interface CleanupResult {
   toolJobsExpired: number;
   orphanUploadsRemoved: number;
   importFilesRemoved: number;
+  /** Rascunhos de mídia (imagem/voz) que nunca foram enviados. */
+  mediaDraftsRemoved?: number;
   sessionsRemoved: number;
   eventsRemoved: number;
   notificationsRemoved: number;

@@ -22,6 +22,7 @@ const recipientParams = idParams.extend({ rid: z.string().uuid('Destinatário in
 
 const include = {
   asset: { select: { id: true, name: true, metadata: true } },
+  voice: { select: { id: true, fileName: true, seconds: true, size: true } },
   accounts: {
     include: { account: { select: { id: true, name: true, status: true } } },
     orderBy: { account: { name: 'asc' } },
@@ -89,6 +90,8 @@ async function toDTO(app: FastifyInstance, c: CampaignRow): Promise<CampaignDTO>
     body: c.body ?? '',
     linkUrl: c.linkUrl,
     assetId: c.assetId,
+    voiceId: c.voiceId,
+    voice: c.voice,
     asset: c.asset
       ? {
           id: c.asset.id,
@@ -165,6 +168,25 @@ export async function campaignRoutes(app: FastifyInstance) {
       });
       if (n !== new Set(sel.tagIds).size)
         throw new AppError(400, 'INVALID_TAGS', 'Etiqueta não pertence à instância selecionada.');
+    }
+    if (!input.body && !input.voiceId)
+      throw new AppError(400, 'VALIDATION_ERROR', 'Dados inválidos.', {
+        body: ['Escreva a mensagem ou anexe uma mensagem de voz.'],
+      });
+    if (input.voiceId) {
+      const voice = await prisma.mediaUpload.findUnique({ where: { id: input.voiceId } });
+      if (!voice || voice.kind !== 'VOICE')
+        throw new AppError(
+          400,
+          'INVALID_VOICE',
+          'Mensagem de voz não encontrada. Envie o áudio novamente.',
+        );
+      if (!(await app.storage?.exists(voice.storageKey)))
+        throw new AppError(
+          410,
+          'MEDIA_GONE',
+          'O áudio não está mais disponível. Envie o arquivo novamente.',
+        );
     }
     if (input.assetId) {
       const asset = await prisma.asset.findUnique({ where: { id: input.assetId } });
@@ -266,6 +288,7 @@ export async function campaignRoutes(app: FastifyInstance) {
           body: input.body,
           linkUrl: input.linkUrl ?? null,
           assetId: input.assetId ?? null,
+          voiceId: input.voiceId ?? null,
           status: 'DRAFT',
           accounts: {
             create: input.accounts.map((a) => ({
@@ -277,6 +300,11 @@ export async function campaignRoutes(app: FastifyInstance) {
         },
       });
       await writeUsages(tx, c.id, [input.assetId, input.templateId]);
+      if (input.voiceId)
+        await tx.mediaUpload.update({
+          where: { id: input.voiceId },
+          data: { consumedAt: new Date() },
+        });
       return c;
     });
     await act(req, 'created', created.id, { name: created.name });
@@ -299,8 +327,15 @@ export async function campaignRoutes(app: FastifyInstance) {
           body: input.body,
           linkUrl: input.linkUrl ?? null,
           assetId: input.assetId ?? null,
+          // undefined = mantém a voz atual (clientes antigos não conhecem o campo).
+          voiceId: input.voiceId,
         },
       });
+      if (input.voiceId)
+        await tx.mediaUpload.update({
+          where: { id: input.voiceId },
+          data: { consumedAt: new Date() },
+        });
       await tx.campaignAccount.deleteMany({ where: { campaignId: id } });
       await tx.campaignAccount.createMany({
         data: input.accounts.map((a) => ({
@@ -340,6 +375,7 @@ export async function campaignRoutes(app: FastifyInstance) {
         body: c.body,
         linkUrl: c.linkUrl,
         assetId: c.assetId,
+        voiceId: c.voiceId,
         status: 'DRAFT',
         accounts: {
           create: c.accounts.map((a) => ({

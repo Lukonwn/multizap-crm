@@ -243,7 +243,15 @@ function mediaContent(
     case 'video':
       return { video: media.data, mimetype: media.mimetype, ...cap };
     case 'audio':
-      return { audio: media.data, mimetype: media.mimetype, ptt: false };
+      return media.voice
+        ? {
+            audio: media.data,
+            mimetype: media.mimetype,
+            ptt: true,
+            seconds: media.voice.seconds,
+            waveform: new Uint8Array(media.voice.waveform),
+          }
+        : { audio: media.data, mimetype: media.mimetype, ptt: false };
     default:
       return {
         document: media.data,

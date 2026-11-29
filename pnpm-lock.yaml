@@ -65,6 +65,9 @@ importers:
       '@multizap/integrations':
         specifier: workspace:*
         version: link:../../packages/integrations
+      '@multizap/media':
+        specifier: workspace:*
+        version: link:../../packages/media
       '@multizap/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -332,6 +335,8 @@ importers:
         version: 0.6.3
 
   packages/integrations: {}
+
+  packages/media: {}
 
   packages/shared:
     dependencies:

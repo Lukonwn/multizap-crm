@@ -10,6 +10,7 @@ import {
   type MessageDTO,
   type ReplyPermission,
 } from '@multizap/shared';
+import { safeFileName } from '@multizap/media';
 import { requireAccount } from '../../lib/accounts';
 import { AppError, Errors } from '../../lib/errors';
 import { parse } from '../../lib/validate';
@@ -275,6 +276,8 @@ export async function inboxRoutes(app: FastifyInstance) {
         body: m.body,
         status: m.status,
         hasMedia: !!m.mediaKey,
+        mediaSeconds: m.mediaSeconds,
+        mediaName: m.mediaName,
         fromCampaign: !!m.campaignRecipientId,
         byAi: !!m.aiLink,
         sentAt: m.sentAt.toISOString(),
@@ -312,14 +315,20 @@ export async function inboxRoutes(app: FastifyInstance) {
   /** Resposta escrita pelo administrador (envio individual). */
   app.post('/conversations/:id/messages', auth, async (req, reply) => {
     const { id } = parse(idParams, req.params);
-    const { text } = parse(
-      z.object({
-        text: z
-          .string()
-          .trim()
-          .min(1, 'Escreva a mensagem.')
-          .max(MAX_MESSAGE_LENGTH, `Máximo de ${MAX_MESSAGE_LENGTH} caracteres.`),
-      }),
+    const { text, mediaId } = parse(
+      z
+        .object({
+          text: z
+            .string()
+            .trim()
+            .max(MAX_MESSAGE_LENGTH, `Máximo de ${MAX_MESSAGE_LENGTH} caracteres.`)
+            .default(''),
+          mediaId: z.string().uuid('Mídia inválida.').optional(),
+        })
+        .refine((v) => v.text.length > 0 || !!v.mediaId, {
+          message: 'Escreva a mensagem.',
+          path: ['text'],
+        }),
       req.body,
     );
     const c = await load(id);
@@ -332,14 +341,40 @@ export async function inboxRoutes(app: FastifyInstance) {
         'O serviço de conexões está indisponível no momento.',
       );
     }
+    const upload = mediaId ? await prisma.mediaUpload.findUnique({ where: { id: mediaId } }) : null;
+    if (mediaId && !upload)
+      throw Errors.notFound('Mídia não encontrada. Anexe o arquivo novamente.');
+    if (upload && !(await app.storage?.exists(upload.storageKey)))
+      throw new AppError(
+        410,
+        'MEDIA_GONE',
+        'Esta mídia não está mais disponível. Anexe o arquivo novamente.',
+      );
+    // Proteção contra envio duplicado: cada mídia preparada só pode ser enviada uma vez.
+    if (upload) {
+      const claim = await prisma.mediaUpload.updateMany({
+        where: { id: upload.id, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+      if (claim.count !== 1)
+        throw new AppError(409, 'MEDIA_ALREADY_SENT', 'Esta mídia já foi enviada.');
+    }
     const m = await prisma.message.create({
       data: {
         accountId: c.accountId,
         conversationId: c.id,
         providerMessageId: `pending:${randomUUID()}`,
         direction: 'OUTBOUND',
-        type: 'text',
-        body: text,
+        type: upload ? (upload.kind === 'VOICE' ? 'audio' : 'image') : 'text',
+        // Mensagem de voz do WhatsApp não tem legenda.
+        body: upload?.kind === 'VOICE' ? null : text,
+        ...(upload && {
+          mediaKey: upload.storageKey,
+          mediaMime: upload.mimeType,
+          mediaSeconds: upload.seconds,
+          mediaSize: upload.size,
+          mediaName: upload.fileName,
+        }),
         status: 'PENDING',
         sentAt: new Date(),
       },
@@ -359,10 +394,12 @@ export async function inboxRoutes(app: FastifyInstance) {
     const dto: MessageDTO = {
       id: m.id,
       direction: 'OUTBOUND',
-      type: 'text',
-      body: text,
+      type: m.type,
+      body: m.body,
       status: 'PENDING',
-      hasMedia: false,
+      hasMedia: !!upload,
+      mediaSeconds: m.mediaSeconds,
+      mediaName: m.mediaName,
       fromCampaign: false,
       sentAt: m.sentAt.toISOString(),
     };
@@ -383,14 +420,33 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   app.get('/messages/:id/media', auth, async (req, reply) => {
-    const { id } = parse(z.object({ id: z.string().uuid() }), req.params);
+    const { id } = parse(idParams, req.params);
+    const { download } = parse(z.object({ download: z.enum(['1']).optional() }), req.query);
     const m = await prisma.message.findUnique({ where: { id } });
     if (!m?.mediaKey) throw Errors.notFound('Mídia não disponível.');
     if (!app.storage) throw new AppError(503, 'STORAGE_UNAVAILABLE', 'Armazenamento indisponível.');
+    // Mídias antigas podem ter saído do bucket: avisa com clareza em vez de falhar no escuro.
+    if (!(await app.storage.exists(m.mediaKey)))
+      throw new AppError(410, 'MEDIA_GONE', 'Esta mídia não está mais disponível para download.');
+    const type = m.mediaMime?.startsWith('audio/ogg')
+      ? 'audio/ogg'
+      : (m.mediaMime ?? mediaContentType(m.mediaKey));
     reply
-      .header('content-type', mediaContentType(m.mediaKey))
+      .header('content-type', type)
       .header('cache-control', 'private, max-age=86400')
+      .header('x-content-type-options', 'nosniff')
       .header('content-security-policy', "default-src 'none'; sandbox");
+    if (download) {
+      const ext = m.mediaKey.split('.').pop()?.toLowerCase() || 'bin';
+      const base = safeFileName(
+        m.mediaName ?? '',
+        `${m.type === 'audio' ? 'audio' : 'midia'}-${m.id.slice(0, 8)}.${ext}`,
+      );
+      reply.header(
+        'content-disposition',
+        `attachment; filename="${base.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(base)}`,
+      );
+    }
     return reply.send(await app.storage.get(m.mediaKey));
   });
 }

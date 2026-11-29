@@ -137,7 +137,7 @@ const manager = new SessionManager(prisma, redis, factory, store, locks, {
 });
 // Fotos de perfil das conversas existentes (devagar, poucas por vez).
 const stopPhotos = storage ? new PhotoSync(prisma, storage, manager, log).start() : () => undefined;
-const replies = new ReplySender(prisma, manager, log);
+const replies = new ReplySender(prisma, storage, manager, log);
 const deliveries = new DeliverySender(prisma, storage, manager, log);
 const sender = new CampaignSender(prisma, storage, manager, log);
 const interrupted = await sender.recoverInterrupted();

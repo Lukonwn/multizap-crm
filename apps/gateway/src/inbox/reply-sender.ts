@@ -1,12 +1,21 @@
 import type { PrismaClient } from '@multizap/database';
+import type { StorageDriver } from '@multizap/storage';
+import { streamToBuffer } from '@multizap/storage';
 import { NotConnectedError, type SessionManager } from '../session/manager';
+import type { OutgoingMessage } from '../session/types';
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
-/** Envia uma resposta escrita pelo administrador na Central de Mensagens. */
+const MEDIA_PREVIEW: Record<string, string> = {
+  image: '[Imagem]',
+  audio: '[Mensagem de voz]',
+};
+
+/** Envia uma resposta (texto, imagem ou mensagem de voz) do administrador na Central de Mensagens. */
 export class ReplySender {
   constructor(
     private readonly prisma: PrismaClient,
+    private readonly storage: StorageDriver | null,
     private readonly manager: SessionManager,
     private readonly log: Log = () => undefined,
   ) {}
@@ -26,9 +35,11 @@ export class ReplySender {
 
     let result: { id: string; timestamp: number };
     try {
-      result = await this.manager.send(msg.accountId, msg.conversation.remoteJid, {
-        text: msg.body ?? '',
-      });
+      result = await this.manager.send(
+        msg.accountId,
+        msg.conversation.remoteJid,
+        await this.outgoing(msg),
+      );
     } catch (err) {
       await this.prisma.message.update({
         where: { id: msg.id },
@@ -69,7 +80,19 @@ export class ReplySender {
         await tx.message.delete({ where: { id: msg.id } });
         await tx.message.update({
           where: { id: echo.id },
-          data: { body: msg.body, status: echo.status === 'RECEIVED' ? 'SENT' : echo.status },
+          data: {
+            body: msg.body,
+            status: echo.status === 'RECEIVED' ? 'SENT' : echo.status,
+            // Mantém a mídia que o administrador enviou (a do eco seria uma cópia baixada).
+            ...(msg.mediaKey && {
+              type: msg.type,
+              mediaKey: msg.mediaKey,
+              mediaMime: msg.mediaMime,
+              mediaSeconds: msg.mediaSeconds,
+              mediaSize: msg.mediaSize,
+              mediaName: msg.mediaName,
+            }),
+          },
         });
         await tx.messageEvent.create({
           data: {
@@ -93,9 +116,47 @@ export class ReplySender {
         data: {
           status: 'ANSWERED',
           lastMessageAt: sentAt,
-          lastMessagePreview: (msg.body ?? '').slice(0, 120),
+          lastMessagePreview:
+            `${MEDIA_PREVIEW[msg.type] ? `${MEDIA_PREVIEW[msg.type]} ` : ''}${msg.body ?? ''}`
+              .trim()
+              .slice(0, 120),
         },
       });
     });
+  }
+
+  /** Monta o conteúdo a enviar: lê a mídia do bucket quando houver. */
+  private async outgoing(msg: {
+    type: string;
+    body: string | null;
+    mediaKey: string | null;
+    mediaMime: string | null;
+    mediaSeconds: number | null;
+  }): Promise<OutgoingMessage> {
+    if (!msg.mediaKey) return { text: msg.body ?? '' };
+    if (!this.storage) throw new Error('Armazenamento indisponível para enviar a mídia.');
+    const data = await streamToBuffer(await this.storage.get(msg.mediaKey));
+    if (msg.type === 'image')
+      return {
+        text: msg.body ?? '',
+        media: { kind: 'image', data, mimetype: msg.mediaMime ?? 'image/jpeg' },
+      };
+    if (msg.type === 'audio') {
+      const upload = await this.prisma.mediaUpload.findFirst({
+        where: { storageKey: msg.mediaKey },
+        select: { waveform: true, seconds: true },
+      });
+      const waveform = Array.isArray(upload?.waveform) ? (upload.waveform as number[]) : [];
+      return {
+        text: '',
+        media: {
+          kind: 'audio',
+          data,
+          mimetype: 'audio/ogg; codecs=opus',
+          voice: { seconds: msg.mediaSeconds ?? upload?.seconds ?? 1, waveform },
+        },
+      };
+    }
+    throw new Error('Tipo de mídia não suportado para envio.');
   }
 }

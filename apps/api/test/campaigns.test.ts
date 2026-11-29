@@ -1,12 +1,25 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
+import sharp from 'sharp';
 import type { PrismaClient } from '@multizap/database';
 import { HEARTBEAT_KEYS } from '@multizap/shared';
 import type { GatewayClient } from '../src/lib/gateway';
 import type { CampaignQueue } from '../src/lib/queues';
 import { CampaignPreparer } from '../../worker/src/campaigns/preparer';
-import { authed, createAdmin, login, resetDb, setupTestApp, type Session } from './helpers';
+import {
+  authed,
+  createAdmin,
+  login,
+  multipart,
+  resetDb,
+  setupTestApp,
+  type Session,
+} from './helpers';
 
 let app: FastifyInstance;
 let prisma: PrismaClient;
@@ -288,5 +301,105 @@ describe('envio assistido', () => {
     expect(await prisma.campaignRecipient.count({ where: { status: 'PENDING' } })).toBe(0);
     const recips = (await req('GET', `/campaigns/${c.id}/recipients?status=SKIPPED`)).json();
     expect(recips.total).toBe(3);
+  });
+});
+
+describe('campanha com mensagem de voz', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mz-camp-voice-'));
+  const wav = () => {
+    const out = join(dir, `a${Math.random()}.wav`);
+    execFileSync(
+      'ffmpeg',
+      ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=3', out],
+      { stdio: 'ignore' },
+    );
+    return readFileSync(out);
+  };
+  const uploadVoice = async (content: Buffer | string = wav()) => {
+    const m = multipart('oferta.wav', content, { kind: 'voice' });
+    return app.inject({
+      method: 'POST',
+      url: '/media/upload',
+      headers: { ...authed(s), 'content-type': m.contentType },
+      payload: m.body,
+    });
+  };
+  const draft = (over: object = {}) => ({
+    name: 'Com voz',
+    body: 'Olá, {{primeiro_nome}}!',
+    accounts: [{ accountId: A, tagIds: [] }],
+    ...over,
+  });
+
+  it('cria, mostra nome e duração, substitui, mantém ao editar sem o campo e remove', async () => {
+    const v1 = (await uploadVoice()).json().media;
+    const created = await req('POST', '/campaigns', draft({ voiceId: v1.id }));
+    expect(created.statusCode).toBe(201);
+    const c = created.json().campaign;
+    expect(c.voice).toMatchObject({ id: v1.id, fileName: 'oferta.ogg' });
+    expect(c.voice.seconds).toBeGreaterThanOrEqual(3);
+    // o áudio da campanha é consumido: não será apagado como rascunho
+    expect(
+      (await prisma.mediaUpload.findUniqueOrThrow({ where: { id: v1.id } })).consumedAt,
+    ).not.toBeNull();
+
+    // editar sem enviar voiceId (cliente antigo) mantém a voz
+    const kept = await req('PATCH', `/campaigns/${c.id}`, draft({ name: 'Renomeada' }));
+    expect(kept.json().campaign.voice?.id).toBe(v1.id);
+
+    // substituir
+    const v2 = (await uploadVoice()).json().media;
+    const replaced = await req('PATCH', `/campaigns/${c.id}`, draft({ voiceId: v2.id }));
+    expect(replaced.json().campaign.voice.id).toBe(v2.id);
+
+    // duplicar preserva a voz
+    const dup = await req('POST', `/campaigns/${c.id}/duplicate`);
+    expect(dup.json().campaign.voice.id).toBe(v2.id);
+
+    // remover
+    const removed = await req('PATCH', `/campaigns/${c.id}`, draft({ voiceId: null }));
+    expect(removed.json().campaign).toMatchObject({ voice: null, voiceId: null });
+  });
+
+  it('aceita campanha só com voz (sem texto) e recusa sem texto e sem voz', async () => {
+    const v = (await uploadVoice()).json().media;
+    expect((await req('POST', '/campaigns', draft({ body: '', voiceId: v.id }))).statusCode).toBe(
+      201,
+    );
+    const none = await req('POST', '/campaigns', draft({ body: '' }));
+    expect(none.statusCode).toBe(400);
+    expect(none.json().error.fields.body[0]).toMatch(/mensagem de voz/);
+  });
+
+  it('recusa voz inexistente ou imagem no lugar da voz', async () => {
+    expect(
+      (await req('POST', '/campaigns', draft({ voiceId: crypto.randomUUID() }))).statusCode,
+    ).toBe(400);
+    const png = await sharp({
+      create: { width: 20, height: 20, channels: 4, background: '#10b981' },
+    })
+      .png()
+      .toBuffer();
+    const m = multipart('x.png', png, { kind: 'image' });
+    const img = await app.inject({
+      method: 'POST',
+      url: '/media/upload',
+      headers: { ...authed(s), 'content-type': m.contentType },
+      payload: m.body,
+    });
+    expect(img.statusCode).toBe(201);
+    const r = await req('POST', '/campaigns', draft({ voiceId: img.json().media.id }));
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error.code).toBe('INVALID_VOICE');
+  });
+
+  it('campanha tradicional (texto + imagem, sem voz) continua igual', async () => {
+    const r = await req('POST', '/campaigns', draft());
+    expect(r.statusCode).toBe(201);
+    expect(r.json().campaign).toMatchObject({
+      voice: null,
+      voiceId: null,
+      body: 'Olá, {{primeiro_nome}}!',
+    });
   });
 });

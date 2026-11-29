@@ -41,7 +41,8 @@ O CI roda, a cada push: formatação, checagem de tipos, 571 testes de unidade e
 
 - **WhatsApp real não testado neste ambiente** (sem rede até o WhatsApp). Pareamento por QR e por código, envio, recebimento e restauração de sessão foram verificados com o código real do gateway e uma conexão simulada. Validar no primeiro deploy.
 - **Railway Bucket real não testado.** Os testes usam o driver local, com a mesma interface.
-- Vídeos, áudios e documentos recebidos aparecem identificados pelo tipo; só imagens são baixadas.
+- Vídeos e documentos recebidos aparecem identificados pelo tipo; imagens e áudios são baixados para o bucket e podem ser baixados pelo painel (mídias antigas que saíram do bucket mostram aviso). Ver [ADR 0008](adr/0008-midias-imagem-e-voz.md).
+- O recebimento da mensagem de voz no celular (waveform, duração, "gravado no microfone") depende do WhatsApp real: validar no primeiro envio.
 - O backup do banco é lógico (`COPY`) e restaurável na mesma versão das migrations (ver [ADR 0005](adr/0005-backups-e-monitoramento.md)).
 - O painel usa `'unsafe-inline'` em `script-src` da CSP, exigido pelo Next.js sem _nonce_. O restante da política é restritivo.
 - Dependências com alertas sem correção aplicável (avaliadas na revisão de segurança, ver [SECURITY.md](SECURITY.md#dependências)).

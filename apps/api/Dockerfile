@@ -1,7 +1,8 @@
 # multizap-api — build a partir da raiz do repositório (contexto = monorepo)
 FROM node:22-slim
+# ffmpeg: converte áudios enviados para mensagem de voz (OGG/Opus). Só o API converte.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && apt-get install -y --no-install-recommends openssl ca-certificates ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@10.28.0
 WORKDIR /app

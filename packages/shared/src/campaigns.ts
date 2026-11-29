@@ -51,7 +51,8 @@ const body = z
 
 export const campaignInputSchema = z.object({
   name: z.string().trim().min(2, 'Informe um nome.').max(120),
-  body,
+  // Texto vazio só é aceito com mensagem de voz (validado na API).
+  body: body.or(z.literal('')),
   linkUrl: z
     .string()
     .trim()
@@ -60,6 +61,8 @@ export const campaignInputSchema = z.object({
     .nullable()
     .optional(),
   assetId: z.string().uuid().nullable().optional(),
+  /** Mensagem de voz já enviada e convertida (POST /media/upload). Omitir mantém a atual. */
+  voiceId: z.string().uuid().nullable().optional(),
   templateId: z.string().uuid().nullable().optional(),
   accounts: z
     .array(
@@ -136,6 +139,8 @@ export interface CampaignDTO {
   linkUrl: string | null;
   assetId: string | null;
   asset: { id: string; name: string; hasThumbnail: boolean } | null;
+  voiceId: string | null;
+  voice: { id: string; fileName: string; seconds: number | null; size: number } | null;
   scheduledAt: string | null;
   startedAt: string | null;
   completedAt: string | null;

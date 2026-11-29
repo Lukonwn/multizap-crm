@@ -3,6 +3,10 @@ import type { WAMessage } from 'baileys';
 import { isOptOutMessage } from '@multizap/shared';
 import { normalizeMessage } from '../src/whatsapp/normalize';
 import { InboxIngest } from '../src/inbox/ingest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LocalStorage } from '@multizap/storage';
 import { ReplySender } from '../src/inbox/reply-sender';
 import { LockManager } from '../src/session/lock';
 import { SessionManager } from '../src/session/manager';
@@ -260,7 +264,7 @@ describe('respostas pela Central de Mensagens', () => {
         onMessages: (a, m, h) => ingest.ingest(a, m, h),
       },
     );
-    replies = new ReplySender(prisma, manager);
+    replies = new ReplySender(prisma, null, manager);
     await prisma.integration.create({
       data: {
         accountId,
@@ -314,6 +318,71 @@ describe('respostas pela Central de Mensagens', () => {
     const outbound = await prisma.message.findMany({ where: { direction: 'OUTBOUND' } });
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({ providerMessageId: 'WAMSG1', status: 'SENT' });
+  });
+
+  async function pendingMedia(type: 'image' | 'audio', key: string, data: Buffer) {
+    const storage = new LocalStorage(mkdtempSync(join(tmpdir(), 'mz-reply-')));
+    await storage.put(key, data);
+    const p = await pendingReply(type === 'image' ? 'Legenda' : '');
+    await prisma.message.update({
+      where: { id: p.id },
+      data: {
+        type,
+        mediaKey: key,
+        mediaMime: type === 'image' ? 'image/png' : 'audio/ogg; codecs=opus',
+        mediaSeconds: type === 'audio' ? 7 : null,
+      },
+    });
+    return { p, rs: new ReplySender(prisma, storage, manager) };
+  }
+
+  it('envia imagem com legenda como imagem do WhatsApp', async () => {
+    const { p, rs } = await pendingMedia('image', 'media/out/i.png', Buffer.from('PNGDATA'));
+    await rs.send(p.id);
+    const sent = factory.last(accountId).conn.sent[0]!;
+    expect(sent.media).toMatchObject({ kind: 'image', mimetype: 'image/png' });
+    expect(sent.media?.data.toString()).toBe('PNGDATA');
+    expect(sent.text).toBe('Legenda');
+    const after = await prisma.message.findUniqueOrThrow({
+      where: { id: p.id },
+      include: { conversation: true },
+    });
+    expect(after.status).toBe('SENT');
+    expect(after.conversation.lastMessagePreview).toBe('[Imagem] Legenda');
+  });
+
+  it('envia áudio como mensagem de voz (ptt) com duração e onda', async () => {
+    const { p, rs } = await pendingMedia('audio', 'media/out/v.ogg', Buffer.from('OggSDATA'));
+    await prisma.mediaUpload.create({
+      data: {
+        kind: 'VOICE',
+        storageKey: 'media/out/v.ogg',
+        mimeType: 'audio/ogg; codecs=opus',
+        fileName: 'v.ogg',
+        size: 8,
+        seconds: 7,
+        waveform: [1, 50, 100],
+        sha256: 'a'.repeat(64),
+      },
+    });
+    await rs.send(p.id);
+    const sent = factory.last(accountId).conn.sent[0]!;
+    expect(sent.media).toMatchObject({
+      kind: 'audio',
+      mimetype: 'audio/ogg; codecs=opus',
+      voice: { seconds: 7, waveform: [1, 50, 100] },
+    });
+    expect((await prisma.conversation.findFirstOrThrow()).lastMessagePreview).toBe(
+      '[Mensagem de voz]',
+    );
+  });
+
+  it('mídia ausente no bucket marca a mensagem como falha (sem envio)', async () => {
+    const { p, rs } = await pendingMedia('image', 'media/out/ok.png', Buffer.from('x'));
+    await prisma.message.update({ where: { id: p.id }, data: { mediaKey: 'media/out/sumiu.png' } });
+    await rs.send(p.id);
+    expect((await prisma.message.findUniqueOrThrow({ where: { id: p.id } })).status).toBe('FAILED');
+    expect(factory.last(accountId).conn.sent).toHaveLength(0);
   });
 
   it('falha de envio fica registrada e não é reenviada', async () => {

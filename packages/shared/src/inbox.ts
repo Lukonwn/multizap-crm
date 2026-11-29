@@ -55,6 +55,10 @@ export interface MessageDTO {
   body: string | null;
   status: string;
   hasMedia: boolean;
+  /** Duração (s) de áudio/mensagem de voz, quando conhecida. */
+  mediaSeconds?: number | null;
+  /** Nome do arquivo para download. */
+  mediaName?: string | null;
   fromCampaign: boolean;
   /** Enviada por um agente do MultiZap AI. */
   byAi?: boolean;
@@ -64,4 +68,15 @@ export interface MessageDTO {
 export interface ReplyPermission {
   allowed: boolean;
   reason: string | null;
+}
+
+/** Mídia já validada/convertida, pronta para enviar (Central ou campanha). */
+export interface MediaUploadDTO {
+  id: string;
+  kind: 'IMAGE' | 'VOICE';
+  fileName: string;
+  mimeType: string;
+  size: number;
+  seconds: number | null;
+  waveform: number[] | null;
 }

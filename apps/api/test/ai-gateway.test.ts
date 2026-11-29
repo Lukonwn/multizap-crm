@@ -111,7 +111,7 @@ describe('MultiZap AI no gateway', () => {
     const manager = {
       send: async () => ({ id: 'WA-REAL-1', timestamp: Math.floor(Date.now() / 1000) }),
     } as never;
-    await new ReplySender(prisma, manager).send(pending.id);
+    await new ReplySender(prisma, null, manager).send(pending.id);
     const outs = await prisma.message.findMany({
       where: { direction: 'OUTBOUND' },
       include: { aiLink: true },

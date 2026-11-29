@@ -1,5 +1,6 @@
 import type { Prisma, VoiceModelSetting } from '@multizap/database';
 import type { SpeechModel } from '@multizap/ai';
+import { planReferences } from '@multizap/media';
 import {
   DEFAULT_REFERENCE_MAX_SECONDS,
   type SpeechModelDTO,
@@ -54,6 +55,7 @@ export function toProfileDTO(
   setting: VoiceModelSetting | null | undefined,
 ): VoiceProfileDTO {
   const st = profileStatus(p, model, setting);
+  const plan = planReferences(p.references, referenceLimitSeconds(setting));
   const cfg = (p.settings ?? {}) as { style?: string; instructions?: string; speed?: number };
   return {
     id: p.id,
@@ -70,7 +72,7 @@ export function toProfileDTO(
     authorizedAt: p.authorizedAt?.toISOString() ?? null,
     status: st.status,
     statusReason: st.reason,
-    references: p.references.map((r) => ({
+    references: p.references.map((r, i) => ({
       id: r.id,
       originalName: r.originalName,
       seconds: r.seconds,
@@ -78,9 +80,13 @@ export function toProfileDTO(
       transcript: r.transcript,
       position: r.position,
       createdAt: r.createdAt.toISOString(),
+      use: plan.items[i]!.use,
+      usedSeconds: plan.items[i]!.seconds,
     })),
     maxReferences: model?.cloning.maxReferences ?? 0,
-    maxReferenceSeconds: referenceLimitSeconds(setting),
+    maxReferenceSeconds: plan.budgetSeconds,
+    usedReferenceSeconds: plan.usedSeconds,
+    totalReferenceSeconds: p.references.reduce((n, r) => n + r.seconds, 0),
     generationCount: p._count.generations,
     agentCount: p._count.agents,
     createdAt: p.createdAt.toISOString(),

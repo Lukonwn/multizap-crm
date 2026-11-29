@@ -28,8 +28,13 @@ e a segunda não se confirmou.
   1 h) e é o único lugar com identificadores padrão (`DEFAULT_TTS_MODEL`, `SUGGESTED_CLONE_MODEL`). A tela só oferece
   clonagem, instruções e velocidade onde o modelo declara suporte.
 - **Perfis de voz independentes** de personas e instâncias (`voice_profiles`): `PRESET` (voz pronta) ou `CLONE`.
-  Referências ficam no bucket (`voices/<perfil>/…`), normalizadas para WAV mono 24 kHz, com limite de quantidade do
-  modelo e de duração configurável por modelo (padrão 120 s). Excluir a voz apaga as referências do bucket e do banco.
+  Referências ficam no bucket (`voices/<perfil>/…`), normalizadas para WAV mono 24 kHz. A voz guarda até 20
+  gravações (até 5 min cada); **a cada geração, o worker junta as gravações, na ordem, numa ÚNICA referência WAV**
+  (pausa de 0,3 s entre elas) até o tempo configurado por modelo (padrão 120 s; máx. 14 MiB, o limite da OpenRouter é
+  15 MiB). A última gravação é cortada se necessário e o excedente fica de fora; a tela mostra o que entra. Isso serve
+  também aos modelos de 1 clipe e evita o erro do Seed Audio, que trata vários clipes como vozes diferentes e exige
+  marcações `@AudioN`. Se há transcrição em todas as gravações usadas, elas são juntadas e enviadas. Excluir a voz
+  apaga as referências do bucket e do banco.
 - **Autorização:** clonar exige informar de quem é a voz e confirmar a declaração; guardamos o texto, quem e quando,
   e registramos em auditoria.
 - **Pausas viram silêncio real:** o texto é dividido nas marcações (`[pausa curta|média|longa|1,5s]`), cada trecho é

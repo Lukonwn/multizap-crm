@@ -9,8 +9,14 @@ import {
   splitPauses,
   type SpeechModel,
 } from '@multizap/ai';
-import { MediaError, assembleSpeech, type SpeechPart } from '@multizap/media';
-import { AI_KEY_AAD } from '@multizap/shared';
+import {
+  MediaError,
+  assembleSpeech,
+  combineReferences,
+  planReferences,
+  type SpeechPart,
+} from '@multizap/media';
+import { AI_KEY_AAD, DEFAULT_REFERENCE_MAX_SECONDS } from '@multizap/shared';
 import type { CredentialCipher } from '@multizap/shared/crypto';
 import { streamToBuffer, type StorageDriver } from '@multizap/storage';
 
@@ -45,11 +51,13 @@ export interface SynthesisInput {
     modelId: string;
     presetVoice: string | null;
     settings: unknown;
-    references: { id: string; storageKey: string; transcript: string | null }[];
+    references: { id: string; storageKey: string; transcript: string | null; seconds: number }[];
   };
   model: SpeechModel;
   defaultVoice?: string | null;
   defaultInstructions?: string | null;
+  /** Tempo máximo (s) de gravações juntadas na referência (ajuste do modelo). */
+  referenceSeconds?: number | null;
   text: string;
   style?: string | null;
   instructions?: string | null;
@@ -126,22 +134,29 @@ export class VoiceGenerator {
         throw new VoiceError('O modelo deste perfil não aceita clonagem por referência.');
       if (!i.profile.references.length)
         throw new VoiceError('A voz não tem gravações de referência.');
-      references = [];
-      for (const r of i.profile.references.slice(0, Math.max(1, model.cloning.maxReferences))) {
-        let buf: Buffer;
+      // Todas as gravações da voz viram UMA referência (na ordem, até o tempo configurado e o limite
+      // de tamanho da OpenRouter), no formato que o provedor aceita: WAV mono.
+      const plan = planReferences(
+        i.profile.references,
+        i.referenceSeconds ?? DEFAULT_REFERENCE_MAX_SECONDS,
+      );
+      const wavs: Buffer[] = [];
+      for (const r of i.profile.references) {
         try {
-          buf = await streamToBuffer(await this.d.storage.get(r.storageKey));
+          wavs.push(await streamToBuffer(await this.d.storage.get(r.storageKey)));
         } catch {
           throw new VoiceError(
             'Uma gravação de referência não está mais disponível. Adicione-a novamente.',
           );
         }
-        references.push({
-          base64: buf.toString('base64'),
-          mimeType: 'audio/wav',
-          transcript: r.transcript,
-        });
       }
+      const combined = combineReferences(wavs, plan.items);
+      const used = i.profile.references.filter((_, n) => plan.items[n]!.use !== 'unused');
+      // Alguns provedores usam a transcrição: só vale se todas as gravações usadas tiverem uma.
+      const transcript = used.every((r) => r.transcript)
+        ? used.map((r) => r.transcript).join(' ')
+        : null;
+      references = [{ base64: combined.toString('base64'), mimeType: 'audio/wav', transcript }];
     } else {
       voice =
         i.profile.presetVoice ??
@@ -235,6 +250,7 @@ export class VoiceGenerator {
         model,
         defaultVoice: setting?.defaultVoice,
         defaultInstructions: setting?.defaultInstructions,
+        referenceSeconds: setting?.maxReferenceSeconds,
         text: g.text ?? '',
         style: opts.style,
         instructions: g.instructions ?? opts.custom ?? null,

@@ -198,45 +198,71 @@ describe('perfis de voz', () => {
 });
 
 describe('referências de áudio', () => {
-  it('upload múltiplo respeita o limite do modelo e informa cada arquivo recusado', async () => {
-    const id = (await req('POST', '/voice/profiles', clone())).json().profile.id; // seed: até 3
+  it('aceita várias gravações de uma vez e informa o que não pôde ser usado', async () => {
+    const id = (
+      await req('POST', '/voice/profiles', clone({ modelId: 'fish-audio/s2.1-pro' }))
+    ).json().profile.id;
     const r = await upload(id, [
       { name: 'um.wav', data: tone('1.wav', 6, 300) },
       { name: 'dois.mp3', data: tone('2.mp3', 6, 400) },
       { name: 'texto.mp3', data: Buffer.from('isto não é áudio '.repeat(8)) },
       { name: 'tres.wav', data: tone('3.wav', 6, 500) },
-      { name: 'quatro.wav', data: tone('4.wav', 6, 600) },
+      { name: 'repetido.wav', data: tone('3.wav', 6, 500) },
     ]);
     expect(r.statusCode).toBe(201);
     const body = r.json();
+    // mesmo com modelo de 1 clipe: todas ficam guardadas e serão juntadas na geração
     expect(body.profile.references.map((x: { originalName: string }) => x.originalName)).toEqual([
       'um.wav',
       'dois.mp3',
       'tres.wav',
     ]);
-    expect(body.rejected.map((x: { name: string }) => x.name)).toEqual(['texto.mp3', 'quatro.wav']);
+    expect(body.rejected.map((x: { name: string }) => x.name)).toEqual([
+      'texto.mp3',
+      'repetido.wav',
+    ]);
     expect(body.rejected[0].error).toMatch(/não suportado/);
-    expect(body.rejected[1].error).toMatch(/no máximo 3/);
-    expect(body.profile.status).toBe('READY');
-  });
-  it('modelo com 1 referência, duplicata e limite de duração configurável por modelo', async () => {
-    const id = (
-      await req('POST', '/voice/profiles', clone({ modelId: 'fish-audio/s2.1-pro' }))
-    ).json().profile.id;
-    const a = tone('d.wav', 6);
-    expect((await upload(id, [{ name: 'a.wav', data: a }])).statusCode).toBe(201);
-    const second = await upload(id, [{ name: 'b.wav', data: tone('e.wav', 6, 700) }]);
-    expect(second.statusCode).toBe(400);
-    expect(second.json().rejected[0].error).toMatch(/no máximo 1/);
-    // limite de duração do modelo
-    await req('PUT', '/voice/model-settings', {
-      modelId: 'bytedance-seed/seed-audio-1-0',
-      maxReferenceSeconds: 5,
+    expect(body.rejected[1].error).toMatch(/já foi adicionada/);
+    expect(body.profile).toMatchObject({
+      status: 'READY',
+      totalReferenceSeconds: 18,
+      usedReferenceSeconds: 18.6,
     });
-    const id2 = (await req('POST', '/voice/profiles', clone())).json().profile.id;
-    const long = await upload(id2, [{ name: 'l.wav', data: tone('l.wav', 8) }]);
-    expect(long.json().rejected[0].error).toMatch(/limite de 5 segundos/);
-    expect(long.json().profile.maxReferenceSeconds).toBe(5);
+    expect(body.profile.references.every((x: { use: string }) => x.use === 'full')).toBe(true);
+  });
+  it('o tempo máximo da referência é ajustável por modelo e corta o excedente', async () => {
+    const id = (await req('POST', '/voice/profiles', clone())).json().profile.id;
+    await upload(id, [
+      { name: 'a.wav', data: tone('ba.wav', 8, 300) },
+      { name: 'b.wav', data: tone('bb.wav', 8, 400) },
+      { name: 'c.wav', data: tone('bc.wav', 8, 500) },
+    ]);
+    const set = await req('PUT', '/voice/model-settings', {
+      modelId: 'bytedance-seed/seed-audio-1-0',
+      maxReferenceSeconds: 12,
+    });
+    expect(set.statusCode).toBe(200);
+    const p = (await req('GET', `/voice/profiles/${id}`)).json().profile;
+    expect(p.maxReferenceSeconds).toBe(12);
+    expect(p.references.map((x: { use: string }) => x.use)).toEqual(['full', 'partial', 'unused']);
+    expect(p.usedReferenceSeconds).toBe(12);
+    expect(p.totalReferenceSeconds).toBe(24);
+    expect(
+      (
+        await req('PUT', '/voice/model-settings', {
+          modelId: 'bytedance-seed/seed-audio-1-0',
+          maxReferenceSeconds: 900,
+        })
+      ).statusCode,
+    ).toBe(400);
+  });
+  it('aceita gravação longa (até 5 min) e recusa acima disso', async () => {
+    const id = (await req('POST', '/voice/profiles', clone())).json().profile.id;
+    expect(
+      (await upload(id, [{ name: 'longa.wav', data: tone('longa.wav', 200) }])).statusCode,
+    ).toBe(201);
+    const r = await upload(id, [{ name: 'enorme.mp3', data: tone('enorme.mp3', 320, 700) }]);
+    expect(r.json().rejected[0].error).toMatch(/limite de 300 segundos/);
   });
   it('toca a referência, remove individualmente e mostra aviso de áudio curto', async () => {
     const id = (await req('POST', '/voice/profiles', clone())).json().profile.id;

@@ -1053,6 +1053,7 @@ export class AiResponder {
         model,
         defaultVoice: setting?.defaultVoice,
         defaultInstructions: setting?.defaultInstructions,
+        referenceSeconds: setting?.maxReferenceSeconds,
         text,
       });
       const note = await convertToVoiceNote(out.wav, {

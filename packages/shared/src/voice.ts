@@ -17,8 +17,14 @@ export const VOICE_STYLE_IDS = [
   'comercial',
 ] as const;
 
-/** Duração máxima padrão (s) de cada referência quando o modelo não define outro limite. */
+/**
+ * Tempo padrão (s) de gravações juntado na referência enviada ao modelo. A OpenRouter limita o
+ * tamanho (15 MiB), não a duração: o tempo é ajustável por modelo.
+ */
 export const DEFAULT_REFERENCE_MAX_SECONDS = 120;
+/** Quantas gravações uma voz pode guardar e o tamanho máximo de cada uma. */
+export const MAX_REFERENCE_FILES = 20;
+export const MAX_REFERENCE_FILE_SECONDS = 300;
 export const MAX_REFERENCE_BYTES = 25 * 1024 * 1024;
 export const MAX_VOICE_TEXT_LENGTH = 5000;
 export const VOICE_EXPORT_FORMATS = ['wav', 'mp3', 'pcm', 'ogg'] as const;
@@ -107,6 +113,9 @@ export interface VoiceReferenceDTO {
   transcript: string | null;
   position: number;
   createdAt: string;
+  /** Como entra na referência enviada ao modelo: inteira, cortada ou fora do limite de tempo. */
+  use: 'full' | 'partial' | 'unused';
+  usedSeconds: number;
   warnings?: string[];
 }
 
@@ -127,7 +136,11 @@ export interface VoiceProfileDTO {
   statusReason: string | null;
   references: VoiceReferenceDTO[];
   maxReferences: number;
+  /** Tempo máximo de gravações juntadas e enviadas ao modelo (s). */
   maxReferenceSeconds: number;
+  /** Quanto das gravações guardadas entra, de fato, na referência. */
+  usedReferenceSeconds: number;
+  totalReferenceSeconds: number;
   generationCount: number;
   agentCount: number;
   createdAt: string;

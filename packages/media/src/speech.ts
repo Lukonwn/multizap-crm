@@ -205,3 +205,77 @@ export async function normalizeReference(
     warnings,
   };
 }
+
+/** Máximo de bytes de uma referência enviada ao provedor (a OpenRouter aceita 15 MiB; deixamos folga). */
+export const MAX_COMBINED_REFERENCE_BYTES = 14 * 1024 * 1024;
+const GAP_SECONDS = 0.3;
+const MIN_USABLE_SECONDS = 1.5;
+
+export type ReferenceUse = 'full' | 'partial' | 'unused';
+export interface ReferencePlanItem {
+  index: number;
+  use: ReferenceUse;
+  /** Segundos desta gravação que entram na referência. */
+  seconds: number;
+}
+
+/** Tempo máximo possível de uma referência em WAV 24 kHz mono, pelo limite de bytes. */
+export const maxCombinedSeconds = () =>
+  Math.floor(MAX_COMBINED_REFERENCE_BYTES / (LAB_SAMPLE_RATE * 2));
+
+/**
+ * Decide quais gravações (na ordem) entram na referência única: inteiras enquanto couberem, a
+ * última cortada se sobrar tempo útil, o resto fica de fora. `budget` é o tempo máximo configurado.
+ */
+export function planReferences(
+  clips: { seconds: number }[],
+  budgetSeconds: number,
+): { items: ReferencePlanItem[]; usedSeconds: number; budgetSeconds: number } {
+  const budget = Math.max(MIN_USABLE_SECONDS, Math.min(budgetSeconds, maxCombinedSeconds()));
+  let used = 0;
+  const items = clips.map((c, index): ReferencePlanItem => {
+    const gap = used > 0 ? GAP_SECONDS : 0;
+    const remaining = budget - used - gap;
+    if (remaining < MIN_USABLE_SECONDS) return { index, use: 'unused', seconds: 0 };
+    if (c.seconds <= remaining) {
+      used += gap + c.seconds;
+      return { index, use: 'full', seconds: c.seconds };
+    }
+    used = budget;
+    return { index, use: 'partial', seconds: Math.floor(remaining * 10) / 10 };
+  });
+  return { items, usedSeconds: Math.round(used * 10) / 10, budgetSeconds: budget };
+}
+
+/** PCM s16le de um WAV do Laboratório (procura o bloco "data"). */
+export function wavPcm(wav: Buffer): Buffer {
+  let pos = 12;
+  while (pos + 8 <= wav.length) {
+    const id = wav.toString('latin1', pos, pos + 4);
+    const size = wav.readUInt32LE(pos + 4);
+    if (id === 'data') return wav.subarray(pos + 8, Math.min(wav.length, pos + 8 + size));
+    pos += 8 + size + (size % 2);
+  }
+  throw new MediaError('CORRUPT', 'Gravação de referência inválida.');
+}
+
+/**
+ * Junta as gravações do plano numa única referência WAV (24 kHz mono), com uma pausa curta entre
+ * elas. As gravações já estão normalizadas ao serem enviadas, então não precisa de ffmpeg.
+ */
+export function combineReferences(wavs: Buffer[], plan: ReferencePlanItem[]): Buffer {
+  const gap = Buffer.alloc(Math.round(GAP_SECONDS * LAB_SAMPLE_RATE) * 2);
+  const parts: Buffer[] = [];
+  for (const it of plan) {
+    if (it.use === 'unused') continue;
+    const pcm = wavPcm(wavs[it.index]!);
+    const bytes =
+      it.use === 'partial'
+        ? Math.min(pcm.length, Math.floor(it.seconds * LAB_SAMPLE_RATE) * 2)
+        : pcm.length;
+    if (parts.length) parts.push(gap);
+    parts.push(pcm.subarray(0, bytes - (bytes % 2)));
+  }
+  if (!parts.length) throw new MediaError('EMPTY', 'Nenhuma gravação de referência utilizável.');
+  return pcmToWav(Buffer.concat(parts));
+}

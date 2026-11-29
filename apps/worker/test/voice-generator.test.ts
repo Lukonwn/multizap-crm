@@ -8,7 +8,7 @@ import { createPrisma, type PrismaClient } from '@multizap/database';
 import { AI_KEY_AAD } from '@multizap/shared';
 import { CredentialCipher } from '@multizap/shared/crypto';
 import { LocalStorage, streamToBuffer } from '@multizap/storage';
-import { detectAudio } from '@multizap/media';
+import { detectAudio, pcmToWav, wavPcm } from '@multizap/media';
 import { VoiceGenerator } from '../src/voice/generator';
 
 const prisma: PrismaClient = createPrisma(process.env.TEST_DATABASE_URL!);
@@ -131,20 +131,20 @@ describe('geração de voz (worker)', () => {
     expect(await prisma.voiceGenerationEvent.count({ where: { generationId: g.id } })).toBe(2);
   });
 
-  it('clonagem: envia as referências em base64, sem voz, e respeita o máximo do modelo', async () => {
+  it('clonagem: junta todas as gravações numa ÚNICA referência WAV (sem voz) no limite de tempo', async () => {
     const p = await prisma.voiceProfile.create({
       data: { name: 'Ana', kind: 'CLONE', modelId: 'bytedance-seed/seed-audio-1-0', settings: {} },
     });
     for (let i = 0; i < 4; i++) {
       const key = `voices/${p.id}/r${i}.wav`;
-      await storage.put(key, tone(`ref${i}`, 2));
+      await storage.put(key, pcmToWav(Buffer.alloc(24000 * 2 * 30, i + 1))); // 30 s cada
       await prisma.voiceReference.create({
         data: {
           profileId: p.id,
           storageKey: key,
           originalName: `r${i}`,
           mimeType: 'audio/wav',
-          seconds: 2,
+          seconds: 30,
           size: 1,
           sha256: `h${i}`,
           position: i,
@@ -159,13 +159,59 @@ describe('geração de voz (worker)', () => {
     const body = calls[0]!.body as {
       voice?: string;
       response_format: string;
-      input_references: { input_audio: { data: string } }[];
+      input_references: { type: string; input_audio: { data: string } }[];
     };
     expect(body.voice).toBeUndefined();
     expect(body.response_format).toBe('mp3');
-    expect(body.input_references).toHaveLength(3); // seed-audio aceita até 3
-    expect(body.input_references[0]!.input_audio.data).toMatch(/^data:audio\/wav;base64,UklGR/);
+    expect(body.input_references).toHaveLength(1); // uma só, mesmo com 4 gravações guardadas
+    const [head, b64] = body.input_references[0]!.input_audio.data.split(',');
+    expect(head).toBe('data:audio/wav;base64');
+    const wav = Buffer.from(b64!, 'base64');
+    expect(detectAudio(wav)).toBe('wav');
+    const seconds = wavPcm(wav).length / 2 / 24000;
+    expect(seconds).toBeGreaterThan(119); // 120 s configurados: 3 inteiras + a 4ª cortada
+    expect(seconds).toBeLessThanOrEqual(120.01);
+    expect(wav.length).toBeLessThan(15 * 1024 * 1024);
     expect(JSON.stringify(calls)).not.toContain('instructions'); // modelo sem instruções
+  });
+
+  it('respeita o tempo máximo ajustado no modelo e o limite de 15 MiB', async () => {
+    await prisma.voiceModelSetting.create({
+      data: { modelId: 'fish-audio/s2.1-pro', maxReferenceSeconds: 40 },
+    });
+    const p = await prisma.voiceProfile.create({
+      data: { name: 'Ana', kind: 'CLONE', modelId: 'fish-audio/s2.1-pro', settings: {} },
+    });
+    for (let i = 0; i < 3; i++) {
+      const key = `voices/${p.id}/s${i}.wav`;
+      await storage.put(key, pcmToWav(Buffer.alloc(24000 * 2 * 25, 1))); // 25 s cada
+      await prisma.voiceReference.create({
+        data: {
+          profileId: p.id,
+          storageKey: key,
+          originalName: `s${i}`,
+          mimeType: 'audio/wav',
+          seconds: 25,
+          size: 1,
+          sha256: `k${i}`,
+          position: i,
+          transcript: `fala ${i}`,
+        },
+      });
+    }
+    await mkGen().process((await request(p.id, 'Oi', 'fish-audio/s2.1-pro')).id);
+    const refs = (
+      calls[0]!.body as {
+        input_references: { type: string; input_audio?: { data: string }; text?: string }[];
+      }
+    ).input_references;
+    const audio = refs.find((r) => r.type === 'input_audio')!;
+    const seconds =
+      wavPcm(Buffer.from(audio.input_audio!.data.split(',')[1]!, 'base64')).length / 2 / 24000;
+    expect(seconds).toBeGreaterThan(39);
+    expect(seconds).toBeLessThanOrEqual(40.01);
+    // transcrição só entra quando todas as gravações usadas têm uma (aqui: 2 usadas)
+    expect(refs.find((r) => r.type === 'text')?.text).toBe('fala 0 fala 1');
   });
 
   it('custo ainda indisponível não é inventado', async () => {

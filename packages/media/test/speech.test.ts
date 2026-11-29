@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  MAX_COMBINED_REFERENCE_BYTES,
   assembleSpeech,
+  combineReferences,
+  maxCombinedSeconds,
+  planReferences,
+  wavPcm,
   convertToVoiceNote,
   detectAudio,
   exportAudio,
@@ -126,5 +131,40 @@ describe('referências de voz', () => {
     await expect(
       normalizeReference(tone('g.wav', 8), { ...lim, maxBytes: 100 }),
     ).rejects.toMatchObject({ code: 'TOO_LARGE' });
+  });
+});
+
+describe('referência única a partir de várias gravações', () => {
+  it('usa as gravações na ordem, corta a última e deixa de fora o que passa do tempo', () => {
+    const plan = planReferences(
+      [{ seconds: 30 }, { seconds: 10 }, { seconds: 5 }, { seconds: 8 }],
+      120,
+    );
+    expect(plan.items.map((i) => i.use)).toEqual(['full', 'full', 'full', 'full']);
+    expect(plan.usedSeconds).toBeCloseTo(30 + 10 + 5 + 8 + 3 * 0.3, 1);
+    const tight = planReferences([{ seconds: 30 }, { seconds: 30 }, { seconds: 30 }], 70);
+    expect(tight.items.map((i) => i.use)).toEqual(['full', 'full', 'partial']);
+    expect(tight.items[2]!.seconds).toBeCloseTo(9.4, 1);
+    expect(tight.usedSeconds).toBe(70);
+    const out = planReferences([{ seconds: 60 }, { seconds: 60 }, { seconds: 20 }], 60);
+    expect(out.items.map((i) => i.use)).toEqual(['full', 'unused', 'unused']);
+  });
+  it('o tempo nunca passa do que cabe em 14 MiB', () => {
+    const big = planReferences([{ seconds: 290 }, { seconds: 290 }], 99999);
+    expect(big.budgetSeconds).toBe(maxCombinedSeconds());
+    expect(maxCombinedSeconds() * 24000 * 2).toBeLessThanOrEqual(MAX_COMBINED_REFERENCE_BYTES);
+  });
+  it('junta os WAVs numa única referência válida, com a duração do plano', async () => {
+    const a = pcmToWav(Buffer.alloc(24000 * 2 * 2, 1)); // 2 s
+    const b = pcmToWav(Buffer.alloc(24000 * 2 * 3, 2)); // 3 s
+    const c = pcmToWav(Buffer.alloc(24000 * 2 * 10, 3)); // 10 s
+    const plan = planReferences([{ seconds: 2 }, { seconds: 3 }, { seconds: 10 }], 9);
+    const wav = combineReferences([a, b, c], plan.items);
+    expect(detectAudio(wav)).toBe('wav');
+    const seconds = wavPcm(wav).length / 2 / 24000;
+    expect(seconds).toBeGreaterThan(8.9);
+    expect(seconds).toBeLessThanOrEqual(9.01);
+    expect(wavPcm(wav)[0]).toBe(1); // começa pela primeira gravação
+    expect(() => combineReferences([a], [{ index: 0, use: 'unused', seconds: 0 }])).toThrow();
   });
 });

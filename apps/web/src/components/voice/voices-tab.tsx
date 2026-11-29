@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { AudioLines, Copy, FlaskConical, Mic, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import {
+  MAX_REFERENCE_FILES,
   type SpeechModelDTO,
   type VoiceGenerationDTO,
   type VoiceModelsDTO,
@@ -290,7 +291,7 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [pct, setPct] = useState(0);
   const [msgs, setMsgs] = useState<{ tone: 'danger' | 'warning'; text: string }[]>([]);
   if (!profile) return null;
-  const full = profile.references.length >= profile.maxReferences;
+  const full = profile.references.length >= MAX_REFERENCE_FILES;
 
   const send = async (files: File[]) => {
     if (!files.length) return;
@@ -318,7 +319,7 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Referências — ${profile.name}`}
-      description={`${profile.modelName ?? profile.modelId}: até ${profile.maxReferences} gravação(ões), de até ${profile.maxReferenceSeconds} s cada.`}
+      description={`Envie quantas gravações quiser (até ${MAX_REFERENCE_FILES}). Ao gerar, o MultiZap junta tudo automaticamente em uma única referência no padrão do modelo (${profile.modelName ?? profile.modelId}).`}
       className="w-[min(94vw,640px)]"
     >
       <div className="space-y-4">
@@ -327,6 +328,7 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
             <li key={g}>{g}</li>
           ))}
         </ul>
+        <BudgetControl profile={profile} />
         {msgs.map((m, i) => (
           <Alert key={i} tone={m.tone}>
             {m.text}
@@ -363,6 +365,24 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
                 <div className="mb-1 flex items-center gap-2">
                   <span className="flex-1 truncate text-sm">{r.originalName}</span>
                   <span className="text-xs text-muted">{formatDuration(r.seconds)}</span>
+                  <Badge
+                    tone={
+                      r.use === 'full' ? 'success' : r.use === 'partial' ? 'warning' : 'neutral'
+                    }
+                    title={
+                      r.use === 'unused'
+                        ? 'Passou do tempo máximo: não entra na referência.'
+                        : r.use === 'partial'
+                          ? `Entra cortada (${r.usedSeconds.toFixed(0)} s).`
+                          : 'Entra inteira na referência.'
+                    }
+                  >
+                    {r.use === 'full'
+                      ? 'Usada'
+                      : r.use === 'partial'
+                        ? 'Cortada'
+                        : 'Fora do limite'}
+                  </Badge>
                   <Button
                     variant="ghost"
                     size="icon"
@@ -391,6 +411,55 @@ function ReferencesModal({ id, onClose }: { id: string; onClose: () => void }) {
         )}
       </div>
     </Modal>
+  );
+}
+
+/** Tempo máximo de gravações juntadas na referência (ajuste do modelo) e quanto está sendo usado. */
+function BudgetControl({ profile }: { profile: VoiceProfileDTO }) {
+  const mutate = useVoiceMutation();
+  const [value, setValue] = useState(String(profile.maxReferenceSeconds));
+  const dirty = Number(value) !== profile.maxReferenceSeconds;
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-bg-soft p-3">
+      <p className="text-sm">
+        Usadas na geração: <strong>{profile.usedReferenceSeconds.toFixed(0)} s</strong> de{' '}
+        {profile.maxReferenceSeconds} s
+        <span className="text-xs text-muted"> · guardadas: {profile.totalReferenceSeconds} s</span>
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Tempo máximo da referência (segundos)" htmlFor="ref-budget">
+          <Input
+            id="ref-budget"
+            type="number"
+            min={5}
+            max={300}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            className="w-32"
+          />
+        </Field>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!dirty}
+          loading={mutate.isPending}
+          onClick={() =>
+            mutate.mutate({
+              path: '/voice/model-settings',
+              method: 'PUT',
+              json: { modelId: profile.modelId, maxReferenceSeconds: Number(value) },
+            })
+          }
+        >
+          Salvar
+        </Button>
+      </div>
+      {mutate.error && <p className="text-xs text-danger">{(mutate.error as Error).message}</p>}
+      <p className="text-xs text-subtle">
+        Vale para todas as vozes deste modelo. O provedor limita o tamanho (15 MiB, cerca de 5
+        minutos); mais tempo nem sempre melhora a voz.
+      </p>
+    </div>
   );
 }
 
@@ -534,7 +603,8 @@ export function VoicesTab({ onGenerate }: { onGenerate: (profileId: string) => v
                 </Badge>
                 {p.kind === 'CLONE' && (
                   <Badge tone="neutral">
-                    {p.references.length}/{p.maxReferences} referência(s)
+                    {p.references.length} gravação(ões) · {p.usedReferenceSeconds.toFixed(0)} s
+                    usados
                   </Badge>
                 )}
                 {p.agentCount > 0 && <Badge tone="info">{p.agentCount} agente(s)</Badge>}

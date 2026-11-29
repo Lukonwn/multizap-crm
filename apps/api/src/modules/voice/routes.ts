@@ -13,6 +13,8 @@ import {
 } from '@multizap/media';
 import {
   MAX_REFERENCE_BYTES,
+  MAX_REFERENCE_FILES,
+  MAX_REFERENCE_FILE_SECONDS,
   VOICE_AUTHORIZATION_TEXT,
   VOICE_EXPORT_FORMATS,
   voiceGenerateSchema,
@@ -33,13 +35,7 @@ import {
   saveVoiceDefaults,
 } from './catalog';
 import { toMediaUploadDTO } from '../media/routes';
-import {
-  profileInclude,
-  referenceLimitSeconds,
-  toGenerationDTO,
-  toProfileDTO,
-  toSpeechModelDTO,
-} from './dto';
+import { profileInclude, toGenerationDTO, toProfileDTO, toSpeechModelDTO } from './dto';
 
 const idParams = z.object({ id: z.string().uuid('Identificador inválido.') });
 const refParams = idParams.extend({ rid: z.string().uuid('Referência inválida.') });
@@ -123,7 +119,7 @@ export async function voiceRoutes(app: FastifyInstance) {
       z.object({
         modelId: z.string().min(3).max(120),
         enabled: z.boolean().optional(),
-        maxReferenceSeconds: z.number().int().min(3).max(600).nullable().optional(),
+        maxReferenceSeconds: z.number().int().min(5).max(300).nullable().optional(),
         defaultVoice: z.string().trim().max(120).nullable().optional(),
         defaultInstructions: z.string().trim().max(1000).nullable().optional(),
       }),
@@ -356,8 +352,6 @@ export async function voiceRoutes(app: FastifyInstance) {
         'MODEL_CANNOT_CLONE',
         'O modelo deste perfil não aceita referências.',
       );
-    const setting = await settingOf(p.modelId);
-    const maxSeconds = referenceLimitSeconds(setting);
     const store = storage();
     const added: { key: string }[] = [];
     const warnings: Record<string, string[]> = {};
@@ -382,17 +376,14 @@ export async function voiceRoutes(app: FastifyInstance) {
         });
         continue;
       }
-      if (count >= model.cloning.maxReferences) {
-        rejected.push({
-          name,
-          error: `O modelo ${model.name} aceita no máximo ${model.cloning.maxReferences} referência(s) por voz.`,
-        });
+      if (count >= MAX_REFERENCE_FILES) {
+        rejected.push({ name, error: `Máximo de ${MAX_REFERENCE_FILES} gravações por voz.` });
         continue;
       }
       try {
         const ref = await normalizeReference(buf, {
           maxBytes: MAX_REFERENCE_BYTES,
-          maxSeconds,
+          maxSeconds: MAX_REFERENCE_FILE_SECONDS,
         });
         if (known.has(ref.sha256)) {
           rejected.push({ name, error: 'Esta gravação já foi adicionada.' });

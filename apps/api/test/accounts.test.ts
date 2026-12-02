@@ -143,6 +143,29 @@ describe('pareamento', () => {
     expect(st.json().state).toMatchObject({ kind: 'starting', method: 'qr' });
   });
 
+  it('não deixa parear de novo uma instância que só perdeu a conexão (apagaria a sessão salva)', async () => {
+    const id = (await create({ name: 'Conta B', connectionType: 'WHATSAPP_WEB' })).json().account
+      .id;
+    await prisma.integration.upsert({
+      where: { accountId: id },
+      create: { accountId: id, provider: 'whatsapp-web', pairedAt: new Date() },
+      update: { pairedAt: new Date() },
+    });
+    for (const status of ['DISCONNECTED', 'ATTENTION'] as const) {
+      await prisma.account.update({ where: { id }, data: { status, statusReason: null } });
+      const r = await post(`/accounts/${id}/pairing`, { method: 'qr' });
+      expect(r.statusCode).toBe(409);
+      expect(r.json().error.code).toBe('USE_RECONNECT');
+    }
+    expect(await jobs()).toEqual([]);
+    // quando o WhatsApp desvinculou o aparelho, parear de novo é o caminho certo
+    await prisma.account.update({
+      where: { id },
+      data: { status: 'NEEDS_REPAIR', statusReason: 'logged_out' },
+    });
+    expect((await post(`/accounts/${id}/pairing`, { method: 'qr' })).statusCode).toBe(202);
+  });
+
   it('número de telefone: normaliza o número antes de enviar ao gateway', async () => {
     const id = (await create({ name: 'Conta A', connectionType: 'WHATSAPP_WEB' })).json().account
       .id;

@@ -16,6 +16,7 @@ import { cipherFromEnv } from '@multizap/shared/crypto';
 import { onShutdown, startHealthServer, startHeartbeat } from '@multizap/shared/runtime';
 import { DbAuthStore } from './whatsapp/auth-store';
 import { BaileysFactory } from './whatsapp/baileys-factory';
+import { WaVersionProvider } from './whatsapp/wa-version';
 import { LockManager } from './session/lock';
 import { SessionManager } from './session/manager';
 import { handleCommand } from './commands';
@@ -76,6 +77,11 @@ const factory = new BaileysFactory(
   baileysLogger,
   process.env.GATEWAY_BROWSER_NAME || 'Chrome',
   appState,
+  new WaVersionProvider({
+    bundled: [2, 3000, 1043857760],
+    override: process.env.WA_VERSION,
+    log,
+  }),
 );
 const locks = new LockManager(redis, `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`);
 // Armazenamento (imagens de campanhas e mídias recebidas). Opcional: sem ele, só texto.

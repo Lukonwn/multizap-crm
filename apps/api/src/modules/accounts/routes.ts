@@ -175,6 +175,19 @@ export async function accountRoutes(app: FastifyInstance) {
         'A instância já está conectada. Remova a conexão antes de parear novamente.',
       );
     }
+    // Parear de novo apaga as credenciais atuais. Se o aparelho ainda está vinculado (só a conexão
+    // caiu), o caminho certo é "Reconectar": parear aqui destruiria uma sessão que ainda funciona.
+    if (
+      account.integration?.pairedAt &&
+      ['DISCONNECTED', 'ATTENTION'].includes(account.status) &&
+      account.statusReason !== 'logged_out'
+    ) {
+      throw new AppError(
+        409,
+        'USE_RECONNECT',
+        'Esta instância já foi pareada e só perdeu a conexão. Use "Reconectar": parear de novo apagaria a sessão salva.',
+      );
+    }
     const input = parse(startPairingSchema, req.body);
     const gateway = await requireGateway();
     await gateway.setPairing(account.id, {

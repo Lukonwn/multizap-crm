@@ -21,6 +21,7 @@ import type {
 import type { DbAuthStore } from './auth-store';
 import type { AppStateMonitor } from './app-state-monitor';
 import { mapAck, mapDisconnect } from './disconnect';
+import type { WaVersionProvider } from './wa-version';
 import { normalizeMessage } from './normalize';
 
 /**
@@ -40,13 +41,16 @@ export class BaileysFactory implements ConnectionFactory {
     private readonly logger: Logger,
     private readonly browserName = 'Chrome',
     private readonly appState?: AppStateMonitor,
+    private readonly versions?: WaVersionProvider,
   ) {}
 
   async open(accountId: string, onEvent: (e: ConnEvent) => void): Promise<WaConnection> {
     const { state, saveCreds } = await this.store.load(accountId);
     const log = this.logger.child({ accountId });
 
+    const version = await this.versions?.get();
     const sock = makeWASocket({
+      ...(version && { version }),
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, log) },
       logger: log,
       browser: Browsers.macOS(this.browserName),

@@ -48,6 +48,8 @@ interface Session {
 export interface ManagerOptions {
   /** Atrasos de reconexão (ms); o último se repete. */
   backoffMs?: number[];
+  /** Espera entre tentativas quando outra instância do gateway segura a trava (padrão 30 s). */
+  lockRetryMs?: number;
   /** Falhas seguidas até marcar a instância como "Atenção". */
   attentionAfter?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -88,6 +90,7 @@ export class SessionManager {
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly repo: SessionRepository;
   private readonly backoff: number[];
+  private readonly lockRetryMs: number;
   private readonly attentionAfter: number;
   private readonly log: NonNullable<ManagerOptions['log']>;
   private readonly onMessages: ManagerOptions['onMessages'];
@@ -106,6 +109,7 @@ export class SessionManager {
   ) {
     this.repo = new SessionRepository(prisma);
     this.backoff = opts.backoffMs ?? DEFAULT_BACKOFF;
+    this.lockRetryMs = opts.lockRetryMs ?? 30_000;
     this.attentionAfter = opts.attentionAfter ?? 3;
     this.log = opts.log ?? (() => undefined);
     this.onMessages = opts.onMessages;
@@ -270,7 +274,14 @@ export class SessionManager {
       });
       if (!account?.integration?.pairedAt || account.disabledAt) return;
       await this.closeSession(accountId, { logout: false });
-      if (!(await this.locks.acquire(accountId))) return;
+      if (!(await this.locks.acquire(accountId))) {
+        await this.repo.event(
+          accountId,
+          'reconnect_blocked',
+          'Reconexão não iniciada: outra instância do gateway ainda controla esta conexão. Tente de novo em alguns segundos.',
+        );
+        return;
+      }
       await this.repo.setStatus(accountId, 'DISCONNECTED', null);
       await this.repo.event(
         accountId,
@@ -498,7 +509,15 @@ export class SessionManager {
         }
         return;
       case 'close':
-        return this.onClose(s, e.reason, e.message);
+        this.log('Conexão encerrada', {
+          accountId,
+          mode: s.mode,
+          reason: e.reason,
+          statusCode: e.statusCode ?? null,
+          message: e.message?.slice(0, 200),
+          attempts: s.attempts,
+        });
+        return this.onClose(s, e.reason, e.message, e.statusCode);
       case 'message-status':
         await this.repo.updateMessageStatus(accountId, e.id, e.status);
         return;
@@ -571,6 +590,7 @@ export class SessionManager {
 
   private async onOpen(s: Session, jid: string, name?: string) {
     const wasPairing = s.mode === 'pairing';
+    this.log(wasPairing ? 'Dispositivo pareado' : 'Sessão conectada', { accountId: s.accountId });
     s.open = true;
     s.attempts = 0;
     s.mode = 'restore';
@@ -597,7 +617,7 @@ export class SessionManager {
     await this.repo.resolveConnectionNotifications(s.accountId);
   }
 
-  private async onClose(s: Session, reason: CloseReason, message?: string) {
+  private async onClose(s: Session, reason: CloseReason, message?: string, statusCode?: number) {
     const { accountId } = s;
     s.open = false;
     s.conn = null;
@@ -632,12 +652,13 @@ export class SessionManager {
       } else {
         await this.setPairing(accountId, {
           kind: 'failed',
-          message: 'A conexão com o WhatsApp foi encerrada durante o pareamento. Tente novamente.',
+          message: `A conexão com o WhatsApp foi encerrada durante o pareamento${statusCode ? ` (código ${statusCode})` : ''}. Tente novamente em instantes.`,
           at: Date.now(),
         });
         await this.repo.setStatus(accountId, 'NOT_CONFIGURED', STATUS_REASON.pairingExpired);
         await this.repo.event(accountId, 'pairing_failed', 'Pareamento não concluído.', {
           reason,
+          statusCode: statusCode ?? null,
           message,
         });
       }
@@ -724,9 +745,10 @@ export class SessionManager {
     await this.repo.event(
       accountId,
       'disconnected',
-      `Conexão interrompida (${reason}). Nova tentativa em ${Math.round(delay / 1000)} s.`,
+      `Conexão interrompida (${reason}${statusCode ? `, código ${statusCode}` : ''}). Nova tentativa em ${Math.round(delay / 1000)} s.`,
       {
         reason,
+        statusCode: statusCode ?? null,
         attempt: s.attempts,
       },
     );
@@ -741,15 +763,25 @@ export class SessionManager {
       });
     }
     const attemptsSoFar = s.attempts;
-    s.reconnectTimer = setTimeout(() => {
+    const generation = s.generation;
+    const tryReconnect = () => {
       void this.serial(accountId, async () => {
-        const still = this.current(accountId, s.generation);
+        const still = this.current(accountId, generation);
         if (!still || this.shuttingDown) return;
+        if (!this.locks.isHeld(accountId) && !(await this.locks.acquire(accountId))) {
+          // Outra instância do gateway ainda segura a trava (ex.: durante um deploy): não desiste,
+          // tenta de novo em instantes em vez de deixar a conexão parada até alguém reconectar.
+          this.log('Reconexão adiada: trava de outra instância', { accountId });
+          still.reconnectTimer = setTimeout(tryReconnect, this.lockRetryMs);
+          still.reconnectTimer.unref?.();
+          return;
+        }
         this.sessions.delete(accountId);
-        if (!this.locks.isHeld(accountId) && !(await this.locks.acquire(accountId))) return;
+        this.log('Reconectando', { accountId, attempt: attemptsSoFar });
         await this.openSession(accountId, 'restore', undefined, attemptsSoFar);
       });
-    }, delay);
+    };
+    s.reconnectTimer = setTimeout(tryReconnect, delay);
     s.reconnectTimer.unref?.();
   }
 }

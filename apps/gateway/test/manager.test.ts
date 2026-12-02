@@ -29,6 +29,7 @@ let ownerSeq = 0;
 function makeManager(
   opts: {
     backoffMs?: number[];
+    lockRetryMs?: number;
     owner?: string;
     onHistory?: ConstructorParameters<typeof SessionManager>[5] extends infer O
       ? O extends { onHistory?: infer H }
@@ -41,6 +42,7 @@ function makeManager(
   const locks = new LockManager(redis, opts.owner ?? `test-${++ownerSeq}`);
   const m = new SessionManager(prisma, redis, factory, store, locks, {
     backoffMs: opts.backoffMs ?? [20],
+    lockRetryMs: opts.lockRetryMs,
     onHistory: opts.onHistory,
     onIdentities: opts.onIdentities as never,
   });
@@ -402,6 +404,27 @@ describe('remoção e desativação (ações manuais)', () => {
 });
 
 describe('dono único por instância', () => {
+  it('se outra instância segura a trava na hora de reconectar, tenta de novo (não fica parada)', async () => {
+    const id = await account({ paired: true, status: 'CONNECTED' });
+    const a = makeManager({ owner: 'gateway-a', backoffMs: [60], lockRetryMs: 40 });
+    const b = makeManager({ owner: 'gateway-b' });
+    await a.reconcile();
+    factory.last(id).emit({ type: 'open', jid: '5511987654321@s.whatsapp.net' });
+    await vi.waitFor(async () => expect(await status(id)).toBe('CONNECTED'));
+
+    // a conexão cai; antes da nova tentativa, a trava de A some e B a assume (ex.: deploy sobreposto)
+    factory.last(id).emit({ type: 'close', reason: 'unavailable', statusCode: 503 });
+    await vi.waitFor(async () => expect(await status(id)).toBe('DISCONNECTED'));
+    await (a as unknown as { locks: LockManager }).locks.release(id);
+    expect(await (b as unknown as { locks: LockManager }).locks.acquire(id)).toBe(true);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(factory.count(id)).toBe(1); // não conseguiu reconectar, mas continua tentando
+
+    // B solta a trava: A retoma sozinho, sem ninguém clicar em "Reconectar"
+    await (b as unknown as { locks: LockManager }).locks.release(id);
+    await vi.waitFor(() => expect(factory.count(id)).toBe(2));
+  });
+
   it('uma segunda instância do gateway não assume uma sessão já controlada', async () => {
     const id = await account({ paired: true, status: 'CONNECTED' });
     const a = makeManager({ owner: 'gateway-a' });

@@ -217,3 +217,16 @@ Sem variável nova. Em **MultiZap AI → Configurações → Aviso de pagamento*
 - Migration: `20261202120000_voice_lab` (aditiva; reversão em `docs/migrations/`). Agentes existentes passam a ter
   "Mostrar gravando áudio" ligado, como o "digitando".
 - Gerações presas em "gerando" por reinício viram erro na limpeza periódica (podem ser tentadas de novo).
+
+## Conexões do WhatsApp: versão do cliente e diagnóstico
+
+- O gateway anuncia ao WhatsApp a versão **atual** do WhatsApp Web (busca em `web.whatsapp.com` e, se falhar, no
+  repositório do Baileys; cache de 6 h; reserva = versão embutida). A versão embutida no Baileys 7.0.0-rc14
+  (`2.3000.1043857760`) ficou ~12 milhões de revisões atrás da atual e o WhatsApp tende a recusar pareamentos e a
+  derrubar sessões de clientes muito antigos.
+- `WA_VERSION` (gateway, opcional): força a versão (ex.: `2,3000,1056491763`) se a busca automática falhar.
+- O gateway agora escreve no log: `Conexão encerrada` (motivo e código do WhatsApp), `Reconectando`, `Reconexão adiada`,
+  `Sessão conectada`, `Dispositivo pareado` e `Versão do WhatsApp Web em uso`.
+- Pareamento de uma instância que já foi pareada e só perdeu a conexão é bloqueado (use **Reconectar**): parear apaga as
+  credenciais salvas. Só `Requer novo pareamento` (desvinculado pelo WhatsApp/celular) permite parear de novo.
+- Excluir uma instância conectada desvincula o aparelho no WhatsApp e apaga as credenciais: não há como recuperar.

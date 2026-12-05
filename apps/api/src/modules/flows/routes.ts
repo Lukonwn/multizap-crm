@@ -3,10 +3,12 @@ import { z } from 'zod';
 import type { Prisma } from '@multizap/database';
 import { FlowError, FlowRunner } from '@multizap/flows';
 import {
-  flowDefinitionSchema,
+  emptyGraph,
+  flowGraphSchema,
   flowNormalize,
-  validateDefinition,
-  type FlowDefinition,
+  readGraph,
+  validateGraph,
+  type FlowGraph,
 } from '@multizap/shared';
 import { AppError } from '../../lib/errors';
 import { parse } from '../../lib/validate';
@@ -25,7 +27,7 @@ const flowInput = z.object({
   triggerType: z.enum(['KEYWORD', 'MANUAL']).default('KEYWORD'),
   keywords: keywords.default([]),
   accountId: z.string().uuid().nullish(),
-  definition: flowDefinitionSchema.default({ steps: [] }),
+  definition: flowGraphSchema.default(emptyGraph()),
 });
 
 const flowUpdate = z.object({
@@ -34,7 +36,7 @@ const flowUpdate = z.object({
   triggerType: z.enum(['KEYWORD', 'MANUAL']).optional(),
   keywords: keywords.optional(),
   accountId: z.string().uuid().nullish(),
-  definition: flowDefinitionSchema.optional(),
+  definition: flowGraphSchema.optional(),
 });
 
 const STATUS_CODE: Record<string, number> = {
@@ -64,8 +66,7 @@ function toDTO(f: {
   createdAt: Date;
   updatedAt: Date;
 }) {
-  const parsed = flowDefinitionSchema.safeParse(f.definition);
-  const def = parsed.success ? (parsed.data as FlowDefinition) : { steps: [] };
+  const { graph: def, legacy } = readGraph(f.definition);
   return {
     id: f.id,
     name: f.name,
@@ -75,7 +76,10 @@ function toDTO(f: {
     keywords: f.keywords,
     accountId: f.accountId,
     definition: def,
-    problems: validateDefinition(def),
+    legacy,
+    problems: legacy
+      ? [{ nodeId: null, message: 'Fluxo no formato antigo: refaça no editor visual.' }]
+      : validateGraph(def),
     version: f.version,
     createdAt: f.createdAt.toISOString(),
     updatedAt: f.updatedAt.toISOString(),
@@ -93,6 +97,8 @@ export async function flowRoutes(app: FastifyInstance) {
     sender: {
       sendText: async () => undefined,
       sendImage: async () => undefined,
+      sendMedia: async () => undefined,
+      presence: async () => undefined,
     },
   });
   const load = async (id: string) => {
@@ -152,12 +158,12 @@ export async function flowRoutes(app: FastifyInstance) {
     const patch = parse(flowUpdate, req.body);
     const cur = await load(id);
     await assertAccount(patch.accountId);
-    const def = (patch.definition ?? cur.definition) as FlowDefinition;
+    const def = (patch.definition ?? readGraph(cur.definition).graph) as FlowGraph;
     const triggerType = patch.triggerType ?? cur.triggerType;
     const kw = patch.keywords ?? cur.keywords;
     // Fluxo ativo precisa continuar válido: editar não pode quebrar o que está no ar.
     if (cur.status === 'ACTIVE') {
-      const problems = validateDefinition(def);
+      const problems = validateGraph(def);
       if (problems.length)
         throw new AppError(422, 'FLOW_INVALID', problems[0]!.message, {
           definition: problems.map((p) => p.message),
@@ -205,6 +211,23 @@ export async function flowRoutes(app: FastifyInstance) {
         });
       if (cur.triggerType === 'KEYWORD' && !cur.keywords.length)
         throw new AppError(422, 'FLOW_INVALID', 'Informe ao menos uma palavra-chave para ativar.');
+      const assetIds = [
+        ...new Set(
+          readGraph(cur.definition).graph.nodes.flatMap((n) => {
+            const a = (n.data as { assetId?: unknown }).assetId;
+            return typeof a === 'string' ? [a] : [];
+          }),
+        ),
+      ];
+      if (assetIds.length) {
+        const found = await prisma.asset.count({ where: { id: { in: assetIds } } });
+        if (found !== assetIds.length)
+          throw new AppError(
+            422,
+            'FLOW_INVALID',
+            'Um arquivo usado no fluxo não existe mais na biblioteca.',
+          );
+      }
     }
     const f = await prisma.flow.update({ where: { id }, data: { status } });
     await audit(prisma, req, {
@@ -234,6 +257,41 @@ export async function flowRoutes(app: FastifyInstance) {
       entityId: id,
     });
     return { ok: true };
+  });
+
+  /** "Desempenho": quantas execuções passaram por cada bloco e quantas falharam. */
+  app.get('/flows/:id/stats', auth, async (req) => {
+    const { id } = parse(idParams, req.params);
+    await load(id);
+    const [runs, rows] = await Promise.all([
+      prisma.flowRun.groupBy({ by: ['status'], where: { flowId: id }, _count: { _all: true } }),
+      prisma.$queryRaw<{ node: string | null; outcome: string; n: bigint }[]>`
+        SELECT s.details->>'nodeId' AS node, s.outcome, COUNT(DISTINCT s.run_id) AS n
+        FROM flow_run_steps s JOIN flow_runs r ON r.id = s.run_id
+        WHERE r.flow_id = ${id}::uuid AND s.details ? 'nodeId'
+        GROUP BY 1, 2`,
+    ]);
+    const nodes: Record<string, { reached: number; waiting: number; errors: number }> = {};
+    for (const r of rows) {
+      if (!r.node) continue;
+      const e = (nodes[r.node] ??= { reached: 0, waiting: 0, errors: 0 });
+      const n = Number(r.n);
+      e.reached += n;
+      if (r.outcome === 'error') e.errors += n;
+    }
+    // "Aguardando" = execuções paradas hoje em cada bloco.
+    const active = await prisma.flowRun.findMany({
+      where: { flowId: id, status: 'WAITING' },
+      select: { pc: true, program: true },
+    });
+    for (const r of active) {
+      const node = (r.program as { id: string }[])[r.pc]?.id;
+      if (node) (nodes[node] ??= { reached: 0, waiting: 0, errors: 0 }).waiting++;
+    }
+    return {
+      runs: Object.fromEntries(runs.map((c) => [c.status, c._count._all])),
+      nodes,
+    };
   });
 
   // ─── Execuções ─────────────────────────────────────────────────────────

@@ -188,7 +188,12 @@ export default function FlowsPage() {
                     {f.triggerType === 'KEYWORD'
                       ? `Palavras-chave: ${f.keywords.join(', ') || '—'}`
                       : 'Início manual'}{' '}
-                    · {f.definition.steps.length} passo(s)
+                    ·{' '}
+                    {
+                      f.definition.nodes.filter((n) => n.type !== 'start' && n.type !== 'note')
+                        .length
+                    }{' '}
+                    bloco(s)
                   </p>
                   <p className="text-xs text-subtle">
                     Em andamento: {(f.runs?.RUNNING ?? 0) + (f.runs?.WAITING ?? 0)} · Concluídos:{' '}

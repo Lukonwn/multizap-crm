@@ -1,5 +1,14 @@
 # ADR 0011 — Flow Builder (fluxos de conversa com pagamento)
 
+> **Atualização (canvas):** a definição passou de árvore de passos para **grafo** (`nodes` + `edges` com posição na tela),
+> editado com `@xyflow/react`. Blocos: início, texto, imagem, vídeo, áudio, arquivo, digitando, input, atraso,
+> randomizer, go to, pagamento (saídas `paid`/`unpaid`), entrega, nota. Cada bloco vira uma instrução com mapa
+> `saída → índice`; a execução guarda só o índice. A regra "entrega só após pago" é validada por percurso do grafo
+> (nenhum caminho alcança uma Entrega sem passar pela saída `paid`) e a execução continua exigindo `COMPLETED`.
+> Fluxos e execuções do formato antigo não são convertidos: execuções antigas em andamento terminam com erro claro.
+> Enviar mídia usa a Biblioteca de Arquivos (mensagem `pending:` + `send-reply`); "digitando" usa `send-presence`.
+> O texto abaixo descreve o v1 (lista de passos) e vale no que não foi substituído.
+
 ## Contexto
 
 O módulo de pagamentos ([ADR 0010](0010-pagamentos-multi-gateway.md)) entregou os 6 blocos como serviços, sem tela para
@@ -27,13 +36,13 @@ montá-los. O MultiZap precisava de fluxos próprios (sem depender de n8n ou out
 
 ## Limitações
 
-- Só mensagens de **texto** (e o QR Code do PIX): não há passo de enviar arquivo/áudio. Para entregar arquivo use o
-  entregável da IA.
+- Blocos sem execução real (Vídeo Nota, Botões, Localização, Smart Delay, Order Bump, Upsell, Downsell, Grupo
+  Temporário) aparecem desativados. Áudio de fluxo vai como arquivo de áudio comum, não como mensagem de voz.
 - Início **manual** existe na API (`POST /flows/:id/start`), mas a tela só configura o gatilho por palavra-chave.
 - Resposta a "perguntar" é texto livre (sem validação de e-mail). Sem resposta no prazo o fluxo termina sem inventar valor.
 - Mensagem do contato durante a espera de pagamento é absorvida (sem resposta automática); o administrador vê em Fluxos.
 - A AmploPay exige e-mail: pergunte antes (`{{email}}`) ou defina `PAYMENTS_CUSTOMER_EMAIL`.
-- Editor em lista de passos (sem canvas de arrastar).
+- Editor visual verificado só com API simulada no navegador; arrastar/ligar blocos não tem teste automatizado.
 - Não testado com WhatsApp nem AmploPay reais (provedor e envio simulados nos testes).
 
 ## Migração

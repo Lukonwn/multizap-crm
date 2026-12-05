@@ -1,6 +1,6 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { FlowDefinition, Problem } from '@multizap/shared';
+import type { FlowGraph, Problem } from '@multizap/shared';
 import { api } from './api';
 import { toQueryString } from './contacts';
 
@@ -12,7 +12,8 @@ export interface FlowDTO {
   triggerType: 'KEYWORD' | 'MANUAL';
   keywords: string[];
   accountId: string | null;
-  definition: FlowDefinition;
+  definition: FlowGraph;
+  legacy: boolean;
   problems: Problem[];
   version: number;
   updatedAt: string;
@@ -62,6 +63,7 @@ export const flowKeys = {
   one: (id: string) => ['flows', 'one', id] as const,
   runs: (q: object) => ['flows', 'runs', q] as const,
   run: (id: string) => ['flows', 'run', id] as const,
+  stats: (id: string) => ['flows', 'stats', id] as const,
 };
 
 export const useFlows = () =>
@@ -106,3 +108,16 @@ export function useFlowMutation<T = unknown>() {
     onSuccess: () => qc.invalidateQueries({ queryKey: flowKeys.all }),
   });
 }
+
+export interface FlowStats {
+  runs: Record<string, number>;
+  nodes: Record<string, { reached: number; waiting: number; errors: number }>;
+}
+
+export const useFlowStats = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: flowKeys.stats(id),
+    queryFn: () => api<FlowStats>(`/flows/${id}/stats`),
+    enabled,
+    refetchInterval: 10_000,
+  });

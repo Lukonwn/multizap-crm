@@ -8,18 +8,26 @@ import {
   type PaymentSender,
 } from '@multizap/payments';
 import {
-  compile,
-  flowDefinitionSchema,
+  compileGraph,
   matchesKeyword,
+  readGraph,
   renderFlowText,
-  validateDefinition,
-  type FlowDefinition,
+  validateGraph,
   type Instruction,
-  type SimpleStep,
 } from '@multizap/shared';
 
+export type MediaKind = 'image' | 'video' | 'audio' | 'document';
+
 /** Quem entrega as mensagens do fluxo (no MultiZap: o mesmo envio da Central/gateway). */
-export type FlowSender = PaymentSender;
+export interface FlowSender extends PaymentSender {
+  /** Envia um arquivo da biblioteca. */
+  sendMedia?(
+    conversationId: string,
+    media: { assetId: string; kind: MediaKind; caption: string },
+  ): Promise<void>;
+  /** "Digitando…" / "Gravando áudio…". */
+  presence?(conversationId: string, state: 'composing' | 'recording' | 'paused'): Promise<void>;
+}
 
 export interface RunnerDeps {
   prisma: PrismaClient;
@@ -28,6 +36,8 @@ export interface RunnerDeps {
   /** E-mail usado quando o passo não informa um (a AmploPay exige). */
   defaultCustomerEmail?: string;
   now?: () => Date;
+  /** Sorteio do Randomizer (0 ≤ n < 1). Injetável para testes. */
+  random?: () => number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -75,10 +85,9 @@ export class FlowRunner {
     if (!flow) throw new FlowError('NOT_FOUND', 'Fluxo não encontrado.');
     if (flow.status !== 'ACTIVE')
       throw new FlowError('NOT_ACTIVE', 'O fluxo precisa estar ativo para iniciar.');
-    const parsed = flowDefinitionSchema.safeParse(flow.definition);
-    if (!parsed.success) throw new FlowError('INVALID', 'A definição do fluxo é inválida.');
-    const def = parsed.data as FlowDefinition;
-    const problems = validateDefinition(def);
+    const { graph, legacy } = readGraph(flow.definition);
+    if (legacy) throw new FlowError('INVALID', 'Fluxo no formato antigo: refaça no editor visual.');
+    const problems = validateGraph(graph);
     if (problems.length) throw new FlowError('INVALID', problems[0]!.message);
     const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conv) throw new FlowError('NOT_FOUND', 'Conversa não encontrada.');
@@ -96,7 +105,7 @@ export class FlowRunner {
         data: {
           flowId: flow.id,
           flowVersion: flow.version,
-          program: compile(def) as unknown as Prisma.InputJsonValue,
+          program: compileGraph(graph) as unknown as Prisma.InputJsonValue,
           conversationId,
           accountId: conv.accountId,
           startedBy,
@@ -134,13 +143,17 @@ export class FlowRunner {
         const ctx = (run.context ?? {}) as Ctx;
         const key = String(ctx._ask ?? 'resposta');
         const claimed = await this.prisma.flowRun.updateMany({
-          where: { id: run.id, status: 'WAITING', waitKind: 'reply' },
+          where: {
+            id: run.id,
+            status: 'WAITING',
+            waitKind: 'reply',
+            waitUntil: { gt: this.now() },
+          },
           data: {
-            status: 'RUNNING',
-            waitKind: null,
-            waitUntil: null,
+            waitUntil: this.now(),
             context: {
               ...ctx,
+              _replied: 1,
               [key]: input.text.trim().slice(0, 500),
               resposta: input.text.trim().slice(0, 500),
             },
@@ -174,7 +187,7 @@ export class FlowRunner {
 
   // ─── Execução ─────────────────────────────────────────────────────────────
 
-  /** Retoma execuções prontas: novas, com prazo vencido ou com pagamento resolvido. */
+  /** Retoma execuções prontas: novas, com prazo vencido, resposta recebida ou pagamento resolvido. */
   async tick(limit = 50): Promise<number> {
     const now = this.now();
     const candidates = await this.prisma.flowRun.findMany({
@@ -198,8 +211,8 @@ export class FlowRunner {
 
   private async isReady(r: FlowRun): Promise<boolean> {
     if (r.status === 'RUNNING') return true;
-    if (r.waitKind === 'delay') return !!r.waitUntil && r.waitUntil <= this.now();
-    if (r.waitKind === 'reply') return !!r.waitUntil && r.waitUntil <= this.now();
+    if (r.waitKind === 'delay' || r.waitKind === 'reply')
+      return !!r.waitUntil && r.waitUntil <= this.now();
     if (r.waitKind === 'payment') {
       const w = await this.prisma.paymentWait.findUnique({
         where: { resumeKey: `flow:${r.id}:${r.pc}` },
@@ -235,85 +248,103 @@ export class FlowRunner {
     const program = run.program as unknown as Instruction[];
     let ctx = { ...((run.context ?? {}) as Ctx) };
     let pc = run.pc;
+    // Primeira execução: o índice 0 (Início) ainda não rodou; ao sair de uma espera, o bloco atual já rodou.
+    let resumeHandle: string | null = null;
 
-    // Saindo de uma espera: registra como ela terminou.
     if (run.status === 'WAITING') {
+      const cur = program[pc];
       if (run.waitKind === 'payment') {
         const w = await this.prisma.paymentWait.findUniqueOrThrow({
           where: { resumeKey: `flow:${run.id}:${run.pc}` },
         });
         ctx.pagamento = w.outcome ?? 'TIMEOUT';
-        pc = run.pc + 1; // o passo de espera termina aqui
-      }
-      if (run.waitKind === 'reply') {
-        // Prazo da pergunta esgotou sem resposta: encerra sem inventar resposta.
-        return this.finish(run, 'COMPLETED', ctx, pc, 'Sem resposta no prazo.');
+        resumeHandle = w.outcome === 'COMPLETED' ? 'paid' : 'unpaid';
+      } else if (run.waitKind === 'reply') {
+        resumeHandle = ctx._replied ? 'out' : 'timeout';
+        delete ctx._replied;
+      } else {
+        resumeHandle = 'out';
+        if (cur?.type === 'typing')
+          await this.d.sender.presence?.(run.conversationId, 'paused').catch(() => undefined);
       }
       await this.prisma.flowRun.update({
         where: { id: run.id },
-        data: { status: 'RUNNING', waitKind: null, waitUntil: null },
+        data: {
+          status: 'RUNNING',
+          waitKind: null,
+          waitUntil: null,
+          context: ctx as Prisma.InputJsonValue,
+        },
       });
     }
 
     for (let guard = 0; guard < MAX_STEPS_PER_ADVANCE; guard++) {
       const ins = program[pc];
       if (!ins) return this.finish(run, 'COMPLETED', ctx, pc);
-
-      if (ins.op === 'jump') {
-        pc = ins.to;
-        continue;
-      }
-      if (ins.op === 'if') {
-        const hit = ins.statuses.includes(String(ctx.pagamento ?? ''));
-        await this.record(run.id, pc, 'payment_condition', 'ok', {
-          pagamento: ctx.pagamento ?? null,
-          caminho: hit ? 'sim' : 'não',
-        });
-        pc = hit ? pc + 1 : ins.elseTo;
-        continue;
-      }
-      try {
-        const r = await this.exec(run, ins.step, pc, ctx);
-        ctx = r.ctx;
-        await this.record(run.id, pc, ins.step.type, r.wait ? 'wait' : 'ok', r.details ?? {});
-        if (r.end) return this.finish(run, 'COMPLETED', ctx, pc + 1);
-        if (r.wait) {
-          // pc fica no passo que espera: o PaymentWait usa `flow:<run>:<pc>`.
-          await this.prisma.flowRun.update({
-            where: { id: run.id },
-            data: {
-              status: 'WAITING',
-              pc: r.wait.keepPc ? pc : pc + 1,
-              context: ctx as Prisma.InputJsonValue,
-              waitKind: r.wait.kind,
-              waitUntil: r.wait.until,
-            },
+      if (!('type' in ins))
+        return this.finish(
+          run,
+          'FAILED',
+          ctx,
+          pc,
+          'Execução do formato antigo: inicie o fluxo de novo.',
+        );
+      let handle: string | null;
+      if (resumeHandle) {
+        handle = resumeHandle;
+        resumeHandle = null;
+      } else {
+        try {
+          const r = await this.exec(run, ins, pc, ctx);
+          ctx = r.ctx;
+          await this.record(run.id, pc, ins.type, r.wait ? 'wait' : 'ok', {
+            nodeId: ins.id,
+            ...(r.details ?? {}),
           });
+          if (r.wait) {
+            // O pc fica no bloco que espera: o PaymentWait usa `flow:<run>:<pc>`.
+            await this.prisma.flowRun.update({
+              where: { id: run.id },
+              data: {
+                status: 'WAITING',
+                pc,
+                context: ctx as Prisma.InputJsonValue,
+                waitKind: r.wait.kind,
+                waitUntil: r.wait.until,
+              },
+            });
+            return;
+          }
+          handle = r.handle;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Erro inesperado.';
+          await this.record(run.id, pc, ins.type, 'error', {
+            nodeId: ins.id,
+            message: message.slice(0, 300),
+          });
+          await this.finish(run, 'FAILED', ctx, pc, message.slice(0, 300));
+          await notify(this.prisma, {
+            severity: 'ERROR',
+            category: 'PROCESSING',
+            title: 'Fluxo interrompido por erro',
+            message: `Bloco "${ins.type}": ${message.slice(0, 200)}`,
+            accountId: run.accountId,
+            dedupeKey: `flow-run-failed:${run.id}`,
+          }).catch(() => undefined);
           return;
         }
-        pc += 1;
-        await this.prisma.flowRun.update({
-          where: { id: run.id },
-          data: { pc, context: ctx as Prisma.InputJsonValue },
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Erro inesperado.';
-        await this.record(run.id, pc, ins.step.type, 'error', { message: message.slice(0, 300) });
-        await this.finish(run, 'FAILED', ctx, pc, message.slice(0, 300));
-        await notify(this.prisma, {
-          severity: 'ERROR',
-          category: 'PROCESSING',
-          title: 'Fluxo interrompido por erro',
-          message: `Passo "${ins.step.type}": ${message.slice(0, 200)}`,
-          accountId: run.accountId,
-          dedupeKey: `flow-run-failed:${run.id}`,
-        }).catch(() => undefined);
-        return;
       }
+      const to = handle ? ins.next[handle] : undefined;
+      if (to === undefined) return this.finish(run, 'COMPLETED', ctx, pc);
+      pc = to;
+      await this.prisma.flowRun.update({
+        where: { id: run.id },
+        data: { pc, context: ctx as Prisma.InputJsonValue },
+      });
       run = await this.prisma.flowRun.findUniqueOrThrow({ where: { id: runId } });
       if (run.status !== 'RUNNING') return; // cancelado durante a execução
     }
-    await this.finish(run, 'FAILED', ctx, pc, 'Fluxo com passos demais em sequência.');
+    await this.finish(run, 'FAILED', ctx, pc, 'Fluxo com blocos demais em sequência.');
   }
 
   private async finish(
@@ -343,53 +374,78 @@ export class FlowRunner {
       .catch(() => undefined);
   }
 
-  // ─── Passos ───────────────────────────────────────────────────────────────
-
-  private vars(ctx: Ctx) {
-    return ctx as Record<string, string | number | null>;
-  }
+  // ─── Blocos ───────────────────────────────────────────────────────────────
 
   private async exec(
     run: FlowRun,
-    step: SimpleStep,
+    ins: Instruction,
     pc: number,
     ctx: Ctx,
   ): Promise<{
     ctx: Ctx;
-    end?: boolean;
-    wait?:
-      | { kind: 'delay' | 'reply'; until: Date | null; keepPc?: boolean }
-      | { kind: 'payment'; until: null; keepPc: true };
+    handle: string | null;
+    wait?: { kind: 'delay' | 'reply' | 'payment'; until: Date | null };
     details?: object;
   }> {
     const { sender } = this.d;
-    const say = (text: string) =>
-      sender.sendText(run.conversationId, renderFlowText(text, this.vars(ctx)));
-    switch (step.type) {
-      case 'send_text':
-        await say(step.text);
-        return { ctx };
-      case 'ask':
-        await say(step.text);
+    const data = ins.data as Record<string, any>;
+    const vars = ctx as Record<string, string | number | null>;
+    const render = (t: unknown) => renderFlowText(String(t ?? ''), vars);
+    const say = (text: string) => sender.sendText(run.conversationId, render(text));
+    const after = (ms: number) => new Date(this.now().getTime() + ms);
+    const media = async (kind: MediaKind) => {
+      if (!sender.sendMedia)
+        throw new FlowError('NO_MEDIA', 'O envio de arquivos não está disponível neste servidor.');
+      await sender.sendMedia(run.conversationId, {
+        assetId: String(data.assetId),
+        kind,
+        caption: render(data.caption),
+      });
+    };
+    switch (ins.type) {
+      case 'start':
+        return { ctx, handle: 'out' };
+      case 'text':
+        await say(data.text);
+        return { ctx, handle: 'out' };
+      case 'image':
+      case 'video':
+      case 'audio':
+      case 'document':
+        await media(ins.type);
+        return { ctx, handle: 'out' };
+      case 'typing':
+        await sender.presence?.(run.conversationId, 'composing');
         return {
-          ctx: { ...ctx, _ask: step.saveAs },
-          wait: {
-            kind: 'reply',
-            until: new Date(this.now().getTime() + (step.timeoutSeconds ?? 86_400) * 1000),
-          },
+          ctx,
+          handle: 'out',
+          wait: { kind: 'delay', until: after(Number(data.seconds) * 1000) },
+          details: { seconds: data.seconds },
+        };
+      case 'ask':
+        await say(data.text);
+        return {
+          ctx: { ...ctx, _ask: String(data.saveAs) },
+          handle: null,
+          wait: { kind: 'reply', until: after((Number(data.timeoutSeconds) || 86_400) * 1000) },
         };
       case 'delay':
         return {
           ctx,
-          wait: { kind: 'delay', until: new Date(this.now().getTime() + step.seconds * 1000) },
-          details: { seconds: step.seconds },
+          handle: 'out',
+          wait: { kind: 'delay', until: after(Number(data.seconds) * 1000) },
+          details: { seconds: data.seconds },
         };
-      case 'create_charge': {
+      case 'randomizer': {
+        const n = Math.max(2, Number(data.branches) || 2);
+        const pick = Math.min(n, Math.floor((this.d.random ?? Math.random)() * n) + 1);
+        return { ctx, handle: `b${pick}`, details: { caminho: pick } };
+      }
+      case 'goto':
+        return { ctx, handle: 'out' };
+      case 'payment': {
         const engine = this.needPayments();
-        const email =
-          renderFlowText(step.customerEmail ?? '', this.vars(ctx)).trim() ||
-          this.d.defaultCustomerEmail ||
-          '';
+        const email = render(data.customerEmail).trim() || this.d.defaultCustomerEmail || '';
         if (!email)
           throw new FlowError(
             'NO_EMAIL',
@@ -405,78 +461,74 @@ export class FlowRunner {
           flowExecutionId: run.id,
           conversationId: run.conversationId,
           idempotencyKey: `flow:${run.id}:${pc}`,
-          amountCents: step.amountCents,
-          productName: step.productName ?? null,
+          amountCents: Number(data.amountCents),
+          productName: data.productName ?? null,
           customer: {
             name: conv.title ?? conv.phoneE164 ?? 'Cliente',
             email,
             phone: conv.phoneE164,
           },
-          selection: step.selection,
+          selection: data.selection ?? { mode: 'AUTOMATIC' },
         });
+        const next: Ctx = {
+          ...ctx,
+          transacao: out.internalId,
+          valor: brl(Number(data.amountCents)),
+          produto: data.productName ?? '',
+          codigo_pix: out.pixCode ?? '',
+          pagamento: 'PENDING',
+        };
+        const t = await engine.getTransaction(out.internalId);
+        if (t.status === 'PENDING')
+          await runSendPaymentBlock(engine, sender, {
+            transactionId: out.internalId,
+            conversationId: run.conversationId,
+            includeQr: data.includeQr !== false,
+            includeCode: data.includeCode !== false,
+            instructions: data.instructions ? render(data.instructions) : null,
+          });
+        const w = await runWaitForPaymentBlock(engine, {
+          transactionId: out.internalId,
+          resumeKey: `flow:${run.id}:${pc}`,
+          timeoutSeconds: Number(data.timeoutSeconds) || 3600,
+        });
+        if (w.resolved) {
+          const outcome = w.outcome ?? 'TIMEOUT';
+          return {
+            ctx: { ...next, pagamento: outcome },
+            handle: outcome === 'COMPLETED' ? 'paid' : 'unpaid',
+            details: { transactionId: out.internalId, status: outcome },
+          };
+        }
         return {
-          ctx: {
-            ...ctx,
-            transacao: out.internalId,
-            valor: brl(step.amountCents),
-            produto: step.productName ?? '',
-            codigo_pix: out.pixCode ?? '',
-            pagamento: 'PENDING',
-          },
+          ctx: next,
+          handle: null,
+          wait: { kind: 'payment', until: null },
           details: { transactionId: out.internalId, status: out.status },
         };
       }
-      case 'send_payment': {
-        const engine = this.needPayments();
-        const tx = this.txOf(ctx);
-        const t = await engine.getTransaction(tx);
-        if (t.status !== 'PENDING') return { ctx, details: { skipped: `status ${t.status}` } };
-        await runSendPaymentBlock(engine, sender, {
-          transactionId: tx,
-          conversationId: run.conversationId,
-          includeQr: step.includeQr,
-          includeCode: step.includeCode,
-          instructions: step.instructions
-            ? renderFlowText(step.instructions, this.vars(ctx))
-            : null,
-        });
-        return { ctx };
-      }
-      case 'wait_payment': {
-        const engine = this.needPayments();
-        const w = await runWaitForPaymentBlock(engine, {
-          transactionId: this.txOf(ctx),
-          resumeKey: `flow:${run.id}:${pc}`,
-          timeoutSeconds: step.timeoutSeconds,
-        });
-        if (w.resolved) return { ctx: { ...ctx, pagamento: w.outcome ?? 'TIMEOUT' } };
-        return { ctx, wait: { kind: 'payment', until: null, keepPc: true } };
-      }
-      case 'release_content': {
+      case 'delivery': {
         const engine = this.needPayments();
         const r = await runReleaseContentBlock(engine, {
           transactionId: this.txOf(ctx),
-          contentKey: step.contentKey,
-          release: () => say(step.text),
+          contentKey: String(data.contentKey),
+          release: async () => {
+            if (data.text) await say(data.text);
+            if (data.assetId) {
+              if (!sender.sendMedia)
+                throw new FlowError('NO_MEDIA', 'O envio de arquivos não está disponível.');
+              await sender.sendMedia(run.conversationId, {
+                assetId: String(data.assetId),
+                kind: 'document',
+                caption: '',
+              });
+            }
+          },
         });
-        return { ctx, details: { released: r.released } };
+        return { ctx, handle: 'out', details: { released: r.released } };
       }
-      case 'post_sale': {
-        const flag = `_ps_${step.id}`;
-        if (step.delaySeconds && !ctx[flag])
-          return {
-            ctx: { ...ctx, [flag]: 1 },
-            wait: {
-              kind: 'delay',
-              until: new Date(this.now().getTime() + step.delaySeconds * 1000),
-              keepPc: true,
-            },
-          };
-        await say(step.text);
-        return { ctx };
-      }
-      case 'end':
-        return { ctx, end: true };
+      case 'note':
+        return { ctx, handle: 'out' };
     }
   }
 
@@ -491,7 +543,7 @@ export class FlowRunner {
 
   private txOf(ctx: Ctx): string {
     if (!ctx.transacao)
-      throw new FlowError('NO_CHARGE', 'Nenhuma cobrança foi criada antes deste passo.');
+      throw new FlowError('NO_CHARGE', 'Nenhuma cobrança foi criada antes deste bloco.');
     return String(ctx.transacao);
   }
 }

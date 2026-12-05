@@ -377,6 +377,35 @@ describe('respostas pela Central de Mensagens', () => {
     );
   });
 
+  it('envia vídeo, documento e áudio-arquivo de um fluxo (sem virar mensagem de voz)', async () => {
+    const cases = [
+      { type: 'video', mime: 'video/mp4', name: 'aula.mp4', kind: 'video' },
+      { type: 'document', mime: 'application/pdf', name: 'guia.pdf', kind: 'document' },
+      { type: 'audio', mime: 'audio/mpeg', name: 'musica.mp3', kind: 'audio' },
+    ] as const;
+    for (const c of cases) {
+      const key = `media/out/${c.name}`;
+      const { p, rs } = await pendingMedia('image', key, Buffer.from(`DATA-${c.type}`));
+      await prisma.message.update({
+        where: { id: p.id },
+        data: {
+          type: c.type,
+          mediaMime: c.mime,
+          mediaName: c.name,
+          mediaSeconds: null,
+          body: c.type === 'audio' ? '' : 'Legenda',
+        },
+      });
+      await rs.send(p.id);
+      const sent = factory.last(accountId).conn.sent.at(-1)!;
+      expect(sent.media).toMatchObject({ kind: c.kind, mimetype: c.mime });
+      expect(sent.media?.voice).toBeUndefined();
+      expect(sent.media?.data.toString()).toBe(`DATA-${c.type}`);
+      if (c.type === 'document') expect(sent.media?.fileName).toBe('guia.pdf');
+      expect((await prisma.message.findUniqueOrThrow({ where: { id: p.id } })).status).toBe('SENT');
+    }
+  });
+
   it('mídia ausente no bucket marca a mensagem como falha (sem envio)', async () => {
     const { p, rs } = await pendingMedia('image', 'media/out/ok.png', Buffer.from('x'));
     await prisma.message.update({ where: { id: p.id }, data: { mediaKey: 'media/out/sumiu.png' } });

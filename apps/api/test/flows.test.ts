@@ -27,18 +27,40 @@ const get = (url: string) => app.inject({ method: 'GET', url, headers: authed(s,
 const send = (method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
   app.inject({ method, url, headers: authed(s), ...(payload && { payload }) });
 
+const node = (id: string, type: string, data: object, x = 0) => ({
+  id,
+  type,
+  position: { x, y: 0 },
+  data,
+});
+const edge = (source: string, target: string, sourceHandle = 'out') => ({
+  id: `${source}-${sourceHandle}`,
+  source,
+  sourceHandle,
+  target,
+});
+const START = node('start', 'start', {});
 const GOOD = {
-  steps: [
-    { id: 'a', type: 'send_text', text: 'Oi {{nome}}' },
-    {
-      id: 'c',
-      type: 'create_charge',
-      amountCents: 1000,
-      customerEmail: 'a@b.com',
-      selection: { mode: 'AUTOMATIC' },
-    },
-    { id: 'e', type: 'wait_payment', timeoutSeconds: 600 },
+  nodes: [
+    START,
+    node('a', 'text', { text: 'Oi {{nome}}' }, 200),
+    node(
+      'c',
+      'payment',
+      {
+        amountCents: 1000,
+        customerEmail: 'a@b.com',
+        selection: { mode: 'AUTOMATIC' },
+        timeoutSeconds: 600,
+      },
+      400,
+    ),
   ],
+  edges: [edge('start', 'a'), edge('a', 'c')],
+};
+const TEXT_ONLY = {
+  nodes: [START, node('a', 'text', { text: 'Oi' }, 200)],
+  edges: [edge('start', 'a')],
 };
 
 async function conv() {
@@ -81,14 +103,17 @@ describe('API de fluxos', () => {
       (
         await send('POST', '/flows', {
           name: 'X',
-          definition: { steps: [{ id: 'a', type: 'hack' }] },
+          definition: {
+            nodes: [node('a', 'hack', {})],
+            edges: [],
+          },
         })
       ).statusCode,
     ).toBe(400);
     expect((await send('POST', '/flows', { name: 'Xx' })).statusCode).toBe(201); // rascunho vazio é permitido
     const up = await send('PATCH', `/flows/${f.id}`, {
       name: 'Venda 2',
-      definition: { steps: [GOOD.steps[0]] },
+      definition: TEXT_ONLY,
     });
     expect(up.json().flow).toMatchObject({ name: 'Venda 2', version: 2 });
     expect((await get('/flows')).json().items).toHaveLength(2);
@@ -100,13 +125,14 @@ describe('API de fluxos', () => {
         name: 'Ruim',
         keywords: ['oi'],
         definition: {
-          steps: [{ id: 'p', type: 'send_payment', includeQr: true, includeCode: true }],
+          nodes: [START, node('d', 'delivery', { contentKey: 'k', text: 'oi' }, 200)],
+          edges: [edge('start', 'd')],
         },
       })
     ).json().flow;
     const r = await send('POST', `/flows/${bad.id}/status`, { status: 'ACTIVE' });
     expect(r.statusCode).toBe(422);
-    expect(r.json().error.message).toMatch(/Criar cobrança/);
+    expect(r.json().error.message).toBeTruthy();
     const nokw = (await send('POST', '/flows', { name: 'Sem palavra', definition: GOOD })).json()
       .flow;
     expect((await send('POST', `/flows/${nokw.id}/status`, { status: 'ACTIVE' })).statusCode).toBe(
@@ -118,9 +144,10 @@ describe('API de fluxos', () => {
     expect(
       (await send('POST', `/flows/${ok.id}/status`, { status: 'ACTIVE' })).json().flow.status,
     ).toBe('ACTIVE');
-    expect((await send('PATCH', `/flows/${ok.id}`, { definition: { steps: [] } })).statusCode).toBe(
-      422,
-    );
+    expect(
+      (await send('PATCH', `/flows/${ok.id}`, { definition: { nodes: [START], edges: [] } }))
+        .statusCode,
+    ).toBe(422);
     expect((await send('PATCH', `/flows/${ok.id}`, { keywords: [] })).statusCode).toBe(422);
     expect(
       (await send('POST', `/flows/${ok.id}/status`, { status: 'PAUSED' })).json().flow.status,
@@ -154,6 +181,27 @@ describe('API de fluxos', () => {
     expect((await send('POST', `/flow-runs/${start.json().runId}/cancel`)).statusCode).toBe(200);
     expect((await send('POST', `/flow-runs/${start.json().runId}/cancel`)).statusCode).toBe(409);
     expect((await get('/flow-runs?status=CANCELED')).json().items).toHaveLength(1);
+  });
+
+  it('"Desempenho": conta execuções por bloco', async () => {
+    const { c } = await conv();
+    const f = (
+      await send('POST', '/flows', { name: 'Bom', keywords: ['curso'], definition: TEXT_ONLY })
+    ).json().flow;
+    await send('POST', `/flows/${f.id}/status`, { status: 'ACTIVE' });
+    const run = await send('POST', `/flows/${f.id}/start`, { conversationId: c.id });
+    await prisma.flowRunStep.create({
+      data: {
+        runId: run.json().runId,
+        pc: 1,
+        type: 'text',
+        outcome: 'ok',
+        details: { nodeId: 'a' },
+      },
+    });
+    const st = (await get(`/flows/${f.id}/stats`)).json();
+    expect(st.nodes.a).toMatchObject({ reached: 1, errors: 0 });
+    expect(st.runs).toMatchObject({ RUNNING: 1 });
   });
 
   it('exclui só fluxo sem execuções', async () => {

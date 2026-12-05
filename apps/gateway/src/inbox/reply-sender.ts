@@ -9,6 +9,8 @@ type Log = (msg: string, extra?: Record<string, unknown>) => void;
 const MEDIA_PREVIEW: Record<string, string> = {
   image: '[Imagem]',
   audio: '[Mensagem de voz]',
+  video: '[Vídeo]',
+  document: '[Arquivo]',
 };
 
 /** Envia uma resposta (texto, imagem ou mensagem de voz) do administrador na Central de Mensagens. */
@@ -132,6 +134,7 @@ export class ReplySender {
     mediaKey: string | null;
     mediaMime: string | null;
     mediaSeconds: number | null;
+    mediaName?: string | null;
   }): Promise<OutgoingMessage> {
     if (!msg.mediaKey) return { text: msg.body ?? '' };
     if (!this.storage) throw new Error('Armazenamento indisponível para enviar a mídia.');
@@ -140,6 +143,22 @@ export class ReplySender {
       return {
         text: msg.body ?? '',
         media: { kind: 'image', data, mimetype: msg.mediaMime ?? 'image/jpeg' },
+      };
+    if (msg.type === 'video' || msg.type === 'document')
+      return {
+        text: msg.body ?? '',
+        media: {
+          kind: msg.type,
+          data,
+          mimetype: msg.mediaMime ?? 'application/octet-stream',
+          fileName: msg.mediaName ?? undefined,
+        },
+      };
+    // Áudio sem duração (arquivo de áudio de um fluxo): vai como áudio comum, não como mensagem de voz.
+    if (msg.type === 'audio' && msg.mediaSeconds === null)
+      return {
+        text: '',
+        media: { kind: 'audio', data, mimetype: msg.mediaMime ?? 'audio/mpeg' },
       };
     if (msg.type === 'audio') {
       const upload = await this.prisma.mediaUpload.findFirst({

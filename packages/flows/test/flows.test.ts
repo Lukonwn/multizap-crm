@@ -4,12 +4,13 @@ import { createPrisma, type PrismaClient } from '@multizap/database';
 import { CredentialCipher } from '@multizap/shared/crypto';
 import { AmploPayAdapter, PaymentEngine, registerAdapter } from '@multizap/payments';
 import {
-  compile,
-  flowDefinitionSchema,
+  compileGraph,
+  flowGraphSchema,
   matchesKeyword,
   renderFlowText,
-  validateDefinition,
-  type FlowDefinition,
+  validateGraph,
+  type FlowGraph,
+  type NodeType,
 } from '@multizap/shared';
 import { FlowRunner, FlowError } from '../src';
 
@@ -41,6 +42,9 @@ const sim = (async (url: URL) => {
 let sent: string[];
 const sender = {
   sendText: async (_c: string, t: string) => void sent.push(`txt:${t}`),
+  sendMedia: async (_c: string, m: { assetId: string; kind: string; caption: string }) =>
+    void sent.push(`${m.kind}:${m.assetId.slice(0, 4)}:${m.caption}`),
+  presence: async (_c: string, st: string) => void sent.push(`presence:${st}`),
   sendImage: async (_c: string, png: Buffer, cap: string) =>
     void sent.push(`img:${png.length > 100}:${cap.replaceAll(' ', ' ').replaceAll('\n', '|')}`),
 };
@@ -92,51 +96,53 @@ beforeEach(async () => {
   ).id;
 });
 
-const SALE: FlowDefinition = {
-  steps: [
-    { id: 'a', type: 'send_text', text: 'Olá {{nome}}! Vou preparar seu pedido.' },
-    { id: 'b', type: 'ask', text: 'Qual o seu e-mail?', saveAs: 'email' },
-    {
-      id: 'c',
-      type: 'create_charge',
-      amountCents: 4990,
-      productName: 'Curso',
-      customerEmail: '{{email}}',
-      selection: { mode: 'AUTOMATIC' },
-    },
-    {
-      id: 'd',
-      type: 'send_payment',
-      includeQr: true,
-      includeCode: true,
-      instructions: 'Pague em 1 hora.',
-    },
-    { id: 'e', type: 'wait_payment', timeoutSeconds: 3600 },
-    {
-      id: 'f',
-      type: 'payment_condition',
-      statuses: ['COMPLETED'],
-      then: [
-        {
-          id: 'g',
-          type: 'release_content',
-          contentKey: 'curso',
-          text: 'Acesse: https://curso.example/{{nome}}',
-        },
-        { id: 'h', type: 'post_sale', text: 'Obrigado pela compra, {{nome}}!' },
-      ],
-      else: [
-        {
-          id: 'i',
-          type: 'send_text',
-          text: 'Não recebi o pagamento. Me chame se quiser tentar de novo.',
-        },
-      ],
-    },
-  ],
-};
+type N = [id: string, type: NodeType, data?: Record<string, unknown>];
+/** Monta um grafo: nós e conexões "origem.saída > destino" (saída padrão: out). */
+function graph(nodes: N[], links: string[]): FlowGraph {
+  return {
+    nodes: [
+      { id: 'start', type: 'start', position: { x: 0, y: 0 }, data: {} },
+      ...nodes.map(([id, type, data], i) => ({
+        id,
+        type,
+        position: { x: 200 * (i + 1), y: 0 },
+        data: data ?? {},
+      })),
+    ],
+    edges: links.map((l, i) => {
+      const [from, target] = l.split('>').map((x) => x.trim()) as [string, string];
+      const [source, h] = from.split('.') as [string, string | undefined];
+      return { id: `e${i}`, source, sourceHandle: h ?? 'out', target };
+    }),
+  };
+}
 
-async function makeFlow(def: FlowDefinition = SALE, over: Record<string, unknown> = {}) {
+const SALE = graph(
+  [
+    ['a', 'text', { text: 'Olá {{nome}}! Vou preparar seu pedido.' }],
+    ['b', 'ask', { text: 'Qual o seu e-mail?', saveAs: 'email' }],
+    [
+      'c',
+      'payment',
+      {
+        amountCents: 4990,
+        productName: 'Curso',
+        customerEmail: '{{email}}',
+        selection: { mode: 'AUTOMATIC' },
+        instructions: 'Pague em 1 hora.',
+        includeQr: true,
+        includeCode: true,
+        timeoutSeconds: 3600,
+      },
+    ],
+    ['g', 'delivery', { contentKey: 'curso', text: 'Acesse: https://curso.example/{{nome}}' }],
+    ['h', 'text', { text: 'Obrigado pela compra, {{nome}}!' }],
+    ['i', 'text', { text: 'Não recebi o pagamento. Me chame se quiser tentar de novo.' }],
+  ],
+  ['start > a', 'a > b', 'b.out > c', 'c.paid > g', 'g > h', 'c.unpaid > i'],
+);
+
+async function makeFlow(def: FlowGraph = SALE, over: Record<string, unknown> = {}) {
   return prisma.flow.create({
     data: {
       name: 'Venda',
@@ -155,51 +161,65 @@ const paid = async () => {
 };
 
 describe('definição', () => {
-  it('compila condições em saltos e valida a ordem dos passos', () => {
-    const prog = compile(SALE);
-    expect(prog.map((i) => i.op)).toEqual([
-      'step',
-      'step',
-      'step',
-      'step',
-      'step',
-      'if',
-      'step',
-      'step',
-      'jump',
-      'step',
-    ]);
-    expect(prog[5]).toMatchObject({ op: 'if', elseTo: 9 });
-    expect(prog[8]).toMatchObject({ op: 'jump', to: 10 });
-    expect(validateDefinition(SALE)).toEqual([]);
-    const bad = validateDefinition({
-      steps: [
-        { id: 'x', type: 'send_payment', includeQr: true, includeCode: true },
-        { id: 'y', type: 'release_content', contentKey: 'k', text: 'oi' },
-        { id: 'x', type: 'post_sale', text: 'oi' },
-      ],
-    });
-    expect(bad.map((p) => p.message).join('|')).toMatch(/Criar cobrança/);
-    expect(bad.map((p) => p.message).join('|')).toMatch(/Aguardar pagamento/);
-    expect(bad.map((p) => p.message).join('|')).toMatch(/repetido/);
-    expect(validateDefinition({ steps: [] })[0]!.message).toMatch(/não tem passos/);
+  it('compila o grafo em instruções e valida o fluxo de venda', () => {
+    expect(validateGraph(SALE)).toEqual([]);
+    const prog = compileGraph(SALE);
+    expect(prog[0]).toMatchObject({ id: 'start', type: 'start', next: { out: 1 } });
+    const pay = prog.find((i) => i.type === 'payment')!;
+    expect(Object.keys(pay.next).sort()).toEqual(['paid', 'unpaid']);
   });
 
-  it('esquema recusa passo desconhecido, valor baixo e variável inválida', () => {
-    expect(flowDefinitionSchema.safeParse({ steps: [{ id: 'a', type: 'hack' }] }).success).toBe(
-      false,
+  it('Entrega só vale depois da saída "Pago"; blocos soltos e destino inválido são recusados', () => {
+    const msgs = (g: FlowGraph) =>
+      validateGraph(g)
+        .map((p) => p.message)
+        .join('|');
+    const pay = ['c', 'payment', SALE.nodes.find((n) => n.id === 'c')!.data] as N;
+    const del = ['g', 'delivery', { contentKey: 'k', text: 'oi' }] as N;
+    // entrega ligada à saída "Não pago"
+    expect(msgs(graph([pay, del], ['start > c', 'c.unpaid > g']))).toMatch(/Pago/);
+    // entrega ligada às duas saídas (via junção): a rota "não pago" também chega nela
+    expect(
+      msgs(
+        graph(
+          [pay, ['m', 'text', { text: 'x' }], del],
+          ['start > c', 'c.paid > m', 'c.unpaid > m', 'm > g'],
+        ),
+      ),
+    ).toMatch(/Pago/);
+    // entrega só no caminho pago: ok
+    expect(msgs(graph([pay, del], ['start > c', 'c.paid > g']))).toBe('');
+    // solto, sem início conectado, go to inválido
+    expect(msgs(graph([['a', 'text', { text: 'oi' }]], []))).toMatch(/Conecte o Início/);
+    expect(
+      msgs(
+        graph(
+          [
+            ['a', 'text', { text: 'oi' }],
+            ['z', 'text', { text: 'x' }],
+          ],
+          ['start > a'],
+        ),
+      ),
+    ).toMatch(/desconectado/);
+    expect(msgs(graph([['a', 'goto', { targetId: 'nada' }]], ['start > a']))).toMatch(/Go To/);
+    expect(msgs(graph([], []))).toMatch(/não tem blocos/);
+  });
+
+  it('esquema recusa bloco desconhecido; dados inválidos aparecem na validação', () => {
+    expect(
+      flowGraphSchema.safeParse({
+        nodes: [{ id: 'a', type: 'hack', position: { x: 0, y: 0 }, data: {} }],
+        edges: [],
+      }).success,
+    ).toBe(false);
+    expect(flowGraphSchema.safeParse(SALE).success).toBe(true);
+    const low = graph([['c', 'payment', { amountCents: 10 }]], ['start > c']);
+    expect(validateGraph(low).some((p) => p.nodeId === 'c' && /R\$ 1,00/.test(p.message))).toBe(
+      true,
     );
-    expect(
-      flowDefinitionSchema.safeParse({
-        steps: [{ id: 'a', type: 'create_charge', amountCents: 10 }],
-      }).success,
-    ).toBe(false);
-    expect(
-      flowDefinitionSchema.safeParse({
-        steps: [{ id: 'a', type: 'ask', text: 'x', saveAs: 'Email!' }],
-      }).success,
-    ).toBe(false);
-    expect(flowDefinitionSchema.safeParse(SALE).success).toBe(true);
+    const bad = graph([['a', 'ask', { text: 'x', saveAs: 'Email!' }]], ['start > a']);
+    expect(validateGraph(bad).some((p) => p.nodeId === 'a')).toBe(true);
   });
 
   it('palavra-chave por palavra inteira, sem acento nem maiúscula; variáveis nunca vazam "{{}}"', () => {
@@ -221,10 +241,10 @@ describe('execução', () => {
     let run = await prisma.flowRun.findFirstOrThrow();
     expect(run).toMatchObject({ status: 'WAITING', waitKind: 'reply', flowId: flow.id });
 
-    // resposta esperada continua o fluxo; cria cobrança com o e-mail informado
     expect(
       await runner.handleInbound({ conversationId: convId, accountId, text: 'maria@loja.com' }),
     ).toBe('consumed');
+    await runner.tick();
     run = await prisma.flowRun.findFirstOrThrow();
     expect(run).toMatchObject({ status: 'WAITING', waitKind: 'payment' });
     expect(sent.slice(2)).toEqual([
@@ -240,11 +260,9 @@ describe('execução', () => {
     });
     expect((tx.customerData as { email: string }).email).toBe('maria@loja.com');
 
-    // nada liberado antes do pagamento, mesmo rodando o tick várias vezes
     await runner.tick();
     await runner.tick();
     expect(sent.some((s) => s.includes('curso.example'))).toBe(false);
-    // mensagem do contato durante a espera é absorvida (IA não responde)
     expect(await runner.handleInbound({ conversationId: convId, accountId, text: 'e aí?' })).toBe(
       'consumed',
     );
@@ -259,17 +277,15 @@ describe('execução', () => {
     expect(run.status).toBe('COMPLETED');
     await runner.tick();
     expect(sent.filter((s) => s.includes('curso.example'))).toHaveLength(1);
-    const steps = await prisma.flowRunStep.findMany({
-      where: { runId: run.id },
-      orderBy: { createdAt: 'asc' },
-    });
-    expect(steps.map((s) => s.type)).toContain('payment_condition');
+    const steps = await prisma.flowRunStep.findMany({ where: { runId: run.id } });
+    expect(steps.map((s) => s.type)).toContain('delivery');
   });
 
-  it('pagamento não feito no prazo: segue o caminho "senão" e nada é liberado', async () => {
+  it('pagamento não feito no prazo: segue a saída "Não pago" e nada é liberado', async () => {
     await makeFlow();
     await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
     await runner.handleInbound({ conversationId: convId, accountId, text: 'maria@loja.com' });
+    await runner.tick();
     t = new Date(t.getTime() + 2 * 3600_000);
     expect(await payments.expireWaits()).toBe(1);
     await runner.tick();
@@ -279,36 +295,77 @@ describe('execução', () => {
     expect(await prisma.paymentRelease.count()).toBe(0);
   });
 
-  it('pergunta sem resposta no prazo encerra o fluxo sem inventar resposta', async () => {
-    await makeFlow({
-      steps: [
-        { id: 'a', type: 'ask', text: 'E-mail?', saveAs: 'email', timeoutSeconds: 60 },
-        { id: 'b', type: 'send_text', text: 'Recebi: {{email}}' },
-      ],
-    });
+  it('pergunta: sem resposta no prazo segue a saída "Sem resposta" (ou encerra se não houver)', async () => {
+    await makeFlow(
+      graph(
+        [
+          ['a', 'ask', { text: 'E-mail?', saveAs: 'email', timeoutSeconds: 60 }],
+          ['b', 'text', { text: 'Recebi: {{email}}' }],
+          ['c', 'text', { text: 'Sem problemas, falamos depois.' }],
+        ],
+        ['start > a', 'a.out > b', 'a.timeout > c'],
+      ),
+    );
     await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
     t = new Date(t.getTime() + 120_000);
     await runner.tick();
-    expect(sent).toEqual(['txt:E-mail?']);
-    expect(await prisma.flowRun.findFirstOrThrow()).toMatchObject({
-      status: 'COMPLETED',
-      error: 'Sem resposta no prazo.',
-    });
+    expect(sent).toEqual(['txt:E-mail?', 'txt:Sem problemas, falamos depois.']);
+    expect((await prisma.flowRun.findFirstOrThrow()).status).toBe('COMPLETED');
   });
 
-  it('espera (delay) só retoma depois do prazo', async () => {
-    await makeFlow({
-      steps: [
-        { id: 'a', type: 'delay', seconds: 300 },
-        { id: 'b', type: 'send_text', text: 'Voltei' },
-      ],
-    });
+  it('delay e "digitando" só retomam depois do prazo', async () => {
+    await makeFlow(
+      graph(
+        [
+          ['d', 'delay', { seconds: 300 }],
+          ['y', 'typing', { seconds: 4 }],
+          ['b', 'text', { text: 'Voltei' }],
+        ],
+        ['start > d', 'd > y', 'y > b'],
+      ),
+    );
     await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
     await runner.tick();
     expect(sent).toEqual([]);
     t = new Date(t.getTime() + 301_000);
     await runner.tick();
-    expect(sent).toEqual(['txt:Voltei']);
+    expect(sent).toEqual(['presence:composing']);
+    t = new Date(t.getTime() + 5_000);
+    await runner.tick();
+    expect(sent).toEqual(['presence:composing', 'presence:paused', 'txt:Voltei']);
+  });
+
+  it('mídia da biblioteca, randomizer e go to', async () => {
+    const asset = '11111111-1111-4111-8111-111111111111';
+    runner = new FlowRunner({ prisma, payments, sender, now: () => t, random: () => 0.99 });
+    await makeFlow(
+      graph(
+        [
+          ['i', 'image', { assetId: asset, caption: 'Oi {{nome}}' }],
+          ['r', 'randomizer', { branches: 3 }],
+          ['x1', 'text', { text: 'um' }],
+          ['x2', 'text', { text: 'dois' }],
+          ['x3', 'text', { text: 'tres' }],
+          ['n', 'ask', { text: 'de novo?', saveAs: 'resp' }],
+          ['go', 'goto', { targetId: 'x1' }],
+        ],
+        [
+          'start > i',
+          'i > r',
+          'r.b1 > x1',
+          'r.b2 > x2',
+          'r.b3 > x3',
+          'x3 > n',
+          'n.out > go',
+          'x1 > n',
+        ],
+      ),
+    );
+    await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
+    expect(sent).toEqual(['image:1111:Oi Maria', 'txt:tres', 'txt:de novo?']);
+    await runner.handleInbound({ conversationId: convId, accountId, text: 'sim' });
+    await runner.tick();
+    expect(sent.slice(3)).toEqual(['txt:um', 'txt:de novo?']);
   });
 
   it('uma execução por conversa; início manual exige fluxo ativo; cancelar para tudo', async () => {
@@ -326,7 +383,6 @@ describe('execução', () => {
     expect(await runner.cancel(run.id)).toBe(false);
     await runner.handleInbound({ conversationId: convId, accountId, text: 'maria@loja.com' });
     expect(sent).toEqual(['txt:Olá Maria! Vou preparar seu pedido.', 'txt:Qual o seu e-mail?']);
-    // depois de cancelado, pode começar outro
     await expect(runner.createRun(flow.id, convId, 'manual')).resolves.toBeTruthy();
   });
 
@@ -347,12 +403,19 @@ describe('execução', () => {
     ).rejects.toBeInstanceOf(FlowError);
   });
 
-  it('sem e-mail do cliente: falha com mensagem clara, não cobra e avisa o administrador', async () => {
-    await makeFlow({
-      steps: [
-        { id: 'c', type: 'create_charge', amountCents: 1000, selection: { mode: 'AUTOMATIC' } },
+  const PAY_ONLY = graph(
+    [
+      [
+        'c',
+        'payment',
+        { amountCents: 1000, selection: { mode: 'AUTOMATIC' }, timeoutSeconds: 600 },
       ],
-    });
+    ],
+    ['start > c'],
+  );
+
+  it('sem e-mail do cliente: falha com mensagem clara, não cobra e avisa o administrador', async () => {
+    await makeFlow(PAY_ONLY);
     await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
     const run = await prisma.flowRun.findFirstOrThrow();
     expect(run.status).toBe('FAILED');
@@ -363,7 +426,7 @@ describe('execução', () => {
     );
   });
 
-  it('e-mail padrão do servidor serve quando o passo não informa', async () => {
+  it('e-mail padrão do servidor serve quando o bloco não informa', async () => {
     runner = new FlowRunner({
       prisma,
       payments,
@@ -371,12 +434,7 @@ describe('execução', () => {
       now: () => t,
       defaultCustomerEmail: 'cobranca@loja.com',
     });
-    await makeFlow({
-      steps: [
-        { id: 'c', type: 'create_charge', amountCents: 1000, selection: { mode: 'AUTOMATIC' } },
-        { id: 'e', type: 'wait_payment', timeoutSeconds: 600 },
-      ],
-    });
+    await makeFlow(PAY_ONLY);
     await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
     expect(created).toBe(1);
     expect(
@@ -394,6 +452,7 @@ describe('execução', () => {
       runner.handleInbound({ conversationId: convId, accountId, text: 'maria@loja.com' }),
       runner.handleInbound({ conversationId: convId, accountId, text: 'maria@loja.com' }),
     ]);
+    await runner.tick();
     expect(created).toBe(1);
   });
 
@@ -402,7 +461,10 @@ describe('execução', () => {
     await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
     await prisma.flow.update({
       where: { id: flow.id },
-      data: { definition: { steps: [{ id: 'z', type: 'send_text', text: 'NOVO' }] }, version: 2 },
+      data: {
+        definition: graph([['z', 'text', { text: 'NOVO' }]], ['start > z']) as never,
+        version: 2,
+      },
     });
     await runner.handleInbound({ conversationId: convId, accountId, text: 'maria@loja.com' });
     expect(sent.join('|')).not.toContain('NOVO');

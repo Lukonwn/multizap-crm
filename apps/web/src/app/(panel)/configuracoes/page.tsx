@@ -126,6 +126,24 @@ export default function SettingsPage() {
         <Card>
           <CardHeader>
             <div>
+              <CardTitle>Pagamentos</CardTitle>
+              <CardDescription>
+                Gateways de pagamento (AmploPay), contas, conta padrão e webhooks.
+              </CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <Link
+              href="/pagamentos/gateways"
+              className="text-sm font-medium text-accent hover:underline"
+            >
+              Abrir Pagamentos → Gateways
+            </Link>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <div>
               <CardTitle>Alterar senha</CardTitle>
               <CardDescription>
                 Conta: <span className="text-fg">{user.email}</span>

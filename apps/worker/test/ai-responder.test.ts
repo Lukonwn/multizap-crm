@@ -4,6 +4,11 @@ import { createPrisma, setOperationsPause, type PrismaClient } from '@multizap/d
 import { AI_KEY_AAD, type GatewayCommand } from '@multizap/shared';
 import { CredentialCipher } from '@multizap/shared/crypto';
 import { AiResponder } from '../src/ai/responder';
+import { AmploPayAdapter, PaymentEngine, registerAdapter } from '@multizap/payments';
+import { LocalStorage } from '@multizap/storage';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const prisma: PrismaClient = createPrisma(process.env.TEST_DATABASE_URL!);
 afterAll(() => prisma.$disconnect());
@@ -376,6 +381,118 @@ describe('MultiZap AI: atendimento', () => {
       );
       expect(sent.map((x) => x.type)).not.toContain('send-delivery');
       expect(sent.filter((x) => x.type === 'send-reply')).toHaveLength(2);
+    });
+
+    describe('cobrança PIX automática', () => {
+      const PIX =
+        '00020101021126530014BR.GOV.BCB.PIX0136abc52040000530398654041.005802BR6008Brasilia63041234';
+      let charges = 0;
+      const amplo = (async (url: URL) => {
+        const path = new URL(String(url)).pathname.replace('/api/v1/gateway', '');
+        if (path === '/pix/receive') {
+          charges++;
+          return new Response(
+            JSON.stringify({
+              transactionId: `ext-${charges}`,
+              status: 'OK',
+              fee: 1,
+              webhookToken: 'tok',
+              pix: { code: PIX, image: null, expiresAt: '2030-01-01T00:00:00.000Z' },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }) as unknown as typeof fetch;
+      const storage = new LocalStorage(mkdtempSync(join(tmpdir(), 'mz-pay-')));
+      const withPay = (email?: string) => {
+        registerAdapter(new AmploPayAdapter({ fetchImpl: amplo }));
+        const payments = new PaymentEngine({
+          prisma,
+          cipher,
+          webhookBaseUrl: 'https://crm.example.com/api/webhooks/payments',
+        });
+        return {
+          payments,
+          resp: new AiResponder({
+            prisma,
+            cipher,
+            storage,
+            payments,
+            customerEmail: email,
+            gateway: { send: async (c) => void sent.push(c) },
+            fetchImpl: fakeFetch,
+            sleep: async () => undefined,
+          }),
+        };
+      };
+      const go = (resp: AiResponder, c: Ctx) =>
+        resp.handle({
+          accountId: c.accountId,
+          conversationId: c.conversationId,
+          messageId: c.messageId,
+        });
+
+      it('gera a cobrança, envia QR + copia e cola e NÃO entrega o item', async () => {
+        charges = 0;
+        const c = await setup('AUTO', 'Quero o guia');
+        await addItem(c, { requiresPayment: true, gatewayPayment: true, priceCents: 4990 });
+        await prisma.paymentGateway.deleteMany();
+        const { payments, resp } = withPay('cobranca@loja.com');
+        await payments.manager.createAccount({
+          providerCode: 'amplopay',
+          name: 'Principal',
+          publicKey: 'pk_PUBLIC_0001',
+          secretKey: 'sk_SECRET_0001',
+          enabledMethods: ['PIX'],
+          isDefault: true,
+        });
+        chatContent = 'O guia custa R$ 49,90. [[ENTREGAR:guia-cafe]]';
+        await go(resp, c);
+        const d = await prisma.aiDelivery.findFirstOrThrow({ include: { payment: true } });
+        expect(d.status).toBe('AWAITING_PAYMENT');
+        const tx = await prisma.paymentTransaction.findFirstOrThrow();
+        expect(tx).toMatchObject({
+          status: 'PENDING',
+          amountCents: 4990,
+          sourceType: 'ai_delivery',
+          sourceId: d.id,
+        });
+        expect(d.payment!.paymentTransactionId).toBe(tx.id);
+        const out = await outbound();
+        expect(out.map((m) => m.type)).toEqual(['text', 'image', 'text']);
+        expect(out[1]).toMatchObject({ mediaMime: 'image/png' });
+        expect(out[1]!.mediaKey).toBeTruthy();
+        expect(out[2]!.body).toBe(PIX);
+        expect(sent.map((x) => x.type)).not.toContain('send-delivery');
+        expect(charges).toBe(1);
+      });
+
+      it('sem e-mail do cliente configurado: bloqueia o pedido, avisa o administrador e não cobra', async () => {
+        charges = 0;
+        const c = await setup('AUTO', 'Quero o guia');
+        await addItem(c, { requiresPayment: true, gatewayPayment: true, priceCents: 4990 });
+        const { resp } = withPay(undefined);
+        chatContent = 'Certo! [[ENTREGAR:guia-cafe]]';
+        await go(resp, c);
+        const d = await prisma.aiDelivery.findFirstOrThrow({ include: { payment: true } });
+        expect(d.status).toBe('BLOCKED');
+        expect(d.payment!.status).toBe('CANCELED');
+        expect(charges).toBe(0);
+        expect((await prisma.systemNotification.findFirstOrThrow()).title).toMatch(/cobrança PIX/);
+        expect(sent.map((x) => x.type)).not.toContain('send-delivery');
+      });
+
+      it('sem conta padrão cadastrada: bloqueia com a mensagem do motor', async () => {
+        const c = await setup('AUTO', 'Quero o guia');
+        await addItem(c, { requiresPayment: true, gatewayPayment: true, priceCents: 4990 });
+        const { resp } = withPay('cobranca@loja.com');
+        chatContent = 'Certo! [[ENTREGAR:guia-cafe]]';
+        await go(resp, c);
+        const d = await prisma.aiDelivery.findFirstOrThrow();
+        expect(d).toMatchObject({ status: 'BLOCKED' });
+        expect(d.reason).toMatch(/conta padrão/);
+      });
     });
 
     it('aprovação manual: espera o administrador e avisa', async () => {

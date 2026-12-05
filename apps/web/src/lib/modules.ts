@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Megaphone,
   MessagesSquare,
+  Wallet,
   Settings,
   Smartphone,
   Users,
@@ -161,6 +162,15 @@ export const MODULES: ModuleDef[] = [
       'Backups e restauração',
       'Pausa global de operações',
     ],
+  },
+  {
+    key: 'payments',
+    href: '/pagamentos',
+    label: 'Pagamentos',
+    icon: Wallet,
+    phase: 10,
+    description: 'Cobranças PIX, gateways de pagamento e transações.',
+    upcoming: [],
   },
   {
     key: 'settings',

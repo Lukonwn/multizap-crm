@@ -18,3 +18,4 @@ export * from './reports';
 export * from './system';
 export * from './ai';
 export * from './voice';
+export * from './payments';

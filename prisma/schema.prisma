@@ -1295,6 +1295,8 @@ model AiDeliverable {
   requiresPayment     Boolean           @default(false) @map("requires_payment")
   priceCents          Int?              @map("price_cents")
   paymentInstructions String?           @map("payment_instructions")
+  /// Cobra por um gateway de pagamento (PIX gerado pelo módulo de pagamentos) em vez de instruções manuais.
+  gatewayPayment      Boolean           @default(false) @map("gateway_payment")
   enabled             Boolean           @default(true)
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
@@ -1351,22 +1353,24 @@ model AiDelivery {
 }
 
 model AiPayment {
-  id          String          @id @default(uuid()) @db.Uuid
-  deliveryId  String          @unique @map("delivery_id") @db.Uuid
+  id                   String          @id @default(uuid()) @db.Uuid
+  deliveryId           String          @unique @map("delivery_id") @db.Uuid
   /// Código que identifica o pagamento (ex.: MZ-7K2QXA); vai nas instruções de pagamento.
-  reference   String          @unique
-  amountCents Int             @map("amount_cents")
-  status      AiPaymentStatus @default(PENDING)
+  reference            String          @unique
+  amountCents          Int             @map("amount_cents")
+  status               AiPaymentStatus @default(PENDING)
   /// O contato disse que pagou (apenas um aviso para o administrador conferir).
-  claimedAt   DateTime?       @map("claimed_at")
-  confirmedAt DateTime?       @map("confirmed_at")
+  claimedAt            DateTime?       @map("claimed_at")
+  confirmedAt          DateTime?       @map("confirmed_at")
   /// admin | webhook
-  confirmedBy String?         @map("confirmed_by")
+  confirmedBy          String?         @map("confirmed_by")
   /// Identificador do pagamento no sistema externo (não confirma dois pagamentos com o mesmo).
-  externalId  String?         @unique @map("external_id")
-  note        String?
-  createdAt   DateTime        @default(now()) @map("created_at")
-  updatedAt   DateTime        @updatedAt @map("updated_at")
+  externalId           String?         @unique @map("external_id")
+  /// Cobrança criada pelo módulo de pagamentos (gateway); o pagamento só é confirmado por ela.
+  paymentTransactionId String?         @unique @map("payment_transaction_id") @db.Uuid
+  note                 String?
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
 
   delivery AiDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
 
@@ -1546,4 +1550,293 @@ model VoiceModelSetting {
   updatedAt           DateTime @updatedAt @map("updated_at")
 
   @@map("voice_model_settings")
+}
+
+// ─── Pagamentos multi-gateway ──────────────────────────────────────────────────
+
+enum PaymentMethodKind {
+  PIX
+}
+
+enum PaymentAccountStatus {
+  ACTIVE
+  DISABLED
+  /// Credenciais recusadas no último teste.
+  INVALID
+}
+
+/// Status INTERNOS (iguais para todos os provedores). CREATING = linha gravada antes de chamar o provedor.
+enum PaymentStatus {
+  CREATING
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+  CHARGED_BACK
+  EXPIRED
+  CANCELED
+}
+
+enum PaymentSelectionMode {
+  AUTOMATIC
+  MANUAL
+}
+
+enum PaymentWebhookValidation {
+  VALID
+  INVALID_TOKEN
+  INVALID_PAYLOAD
+  UNKNOWN_TRANSACTION
+}
+
+enum PaymentWebhookProcessing {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  DUPLICATE
+  FAILED
+}
+
+enum PaymentRefundStatus {
+  PENDING
+  COMPLETED
+  CANCELED
+  FAILED
+}
+
+enum PaymentWaitStatus {
+  WAITING
+  RESUMED
+  TIMED_OUT
+  CANCELED
+}
+
+/// Provedor de pagamento cadastrado (ex.: amplopay). O código liga ao adaptador.
+model PaymentGateway {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  enabled   Boolean  @default(true)
+  /// Gateway padrão do modo automático.
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  accounts     PaymentGatewayAccount[]
+  capabilities PaymentGatewayCapability[]
+  transactions PaymentTransaction[]
+
+  @@map("payment_gateways")
+}
+
+/// Conta de um provedor (várias por provedor). As chaves ficam sempre cifradas (AES-256-GCM).
+model PaymentGatewayAccount {
+  id                     String               @id @default(uuid()) @db.Uuid
+  gatewayId              String               @map("gateway_id") @db.Uuid
+  name                   String
+  status                 PaymentAccountStatus @default(ACTIVE)
+  credentialsEnc         Bytes                @map("credentials_enc")
+  keyVersion             Int                  @default(1) @map("key_version")
+  /// Só para o administrador reconhecer a chave (final); nunca a chave inteira.
+  publicKeyHint          String               @map("public_key_hint")
+  secretKeyHint          String               @map("secret_key_hint")
+  enabledMethods         PaymentMethodKind[]
+  /// Conta padrão do modo automático.
+  isDefault              Boolean              @default(false) @map("is_default")
+  /// Token do webhook de nível de conta (opcional), cifrado.
+  accountWebhookTokenEnc Bytes?               @map("account_webhook_token_enc")
+  settings               Json                 @default("{}")
+  lastValidatedAt        DateTime?            @map("last_validated_at")
+  lastValidationOk       Boolean?             @map("last_validation_ok")
+  lastError              String?              @map("last_error")
+  lastActivityAt         DateTime?            @map("last_activity_at")
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+
+  gateway       PaymentGateway        @relation(fields: [gatewayId], references: [id], onDelete: Restrict)
+  transactions  PaymentTransaction[]
+  webhookEvents PaymentWebhookEvent[]
+
+  @@unique([gatewayId, name])
+  @@index([gatewayId, status])
+  @@map("payment_gateway_accounts")
+}
+
+/// Métodos e operações que o adaptador do provedor realmente suporta.
+model PaymentGatewayCapability {
+  id         String            @id @default(uuid()) @db.Uuid
+  gatewayId  String            @map("gateway_id") @db.Uuid
+  method     PaymentMethodKind
+  /// createCharge, getTransaction, refundTransaction, validateCredentials
+  operations String[]
+
+  gateway PaymentGateway @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+
+  @@unique([gatewayId, method])
+  @@map("payment_gateway_capabilities")
+}
+
+/// Cobrança criada pelo sistema. Só vira COMPLETED por evento/consulta confiável do provedor.
+model PaymentTransaction {
+  id                    String            @id @default(uuid()) @db.Uuid
+  gatewayId             String            @map("gateway_id") @db.Uuid
+  gatewayAccountId      String            @map("gateway_account_id") @db.Uuid
+  /// De onde veio: ai_delivery | flow | manual. Sem chave estrangeira: serve a módulos futuros (Flow Builder).
+  sourceType            String            @default("manual") @map("source_type")
+  sourceId              String?           @map("source_id")
+  flowId                String?           @map("flow_id")
+  flowExecutionId       String?           @map("flow_execution_id")
+  conversationId        String?           @map("conversation_id") @db.Uuid
+  /// ID da transação no provedor (guardado para consultas e reembolso).
+  externalTransactionId String?           @map("external_transaction_id")
+  /// Identificador criado por nós e enviado ao provedor (único por conta).
+  externalIdentifier    String            @map("external_identifier")
+  /// Mesma chave = mesma cobrança (evita cobrar duas vezes o mesmo pedido).
+  idempotencyKey        String?           @unique @map("idempotency_key")
+  amountCents           Int               @map("amount_cents")
+  currency              String            @default("BRL")
+  method                PaymentMethodKind
+  status                PaymentStatus     @default(CREATING)
+  productName           String?           @map("product_name")
+  description           String?
+  /// Mínimo necessário: nome, e-mail, telefone.
+  customerData          Json              @default("{}") @map("customer_data")
+  /// PIX: code, image, expiresAt. Nunca credenciais.
+  paymentData           Json              @default("{}") @map("payment_data")
+  /// Como a conta foi escolhida: mode, reason, accountId.
+  selection             Json              @default("{}")
+  /// Token do webhook exclusivo deste pedido (cifrado); exibido pelo provedor só na criação.
+  webhookTokenEnc       Bytes?            @map("webhook_token_enc")
+  feeCents              Int?              @map("fee_cents")
+  error                 String?
+  paidAt                DateTime?         @map("paid_at")
+  expiresAt             DateTime?         @map("expires_at")
+  lastCheckedAt         DateTime?         @map("last_checked_at")
+  createdAt             DateTime          @default(now()) @map("created_at")
+  updatedAt             DateTime          @updatedAt @map("updated_at")
+
+  gateway       PaymentGateway            @relation(fields: [gatewayId], references: [id], onDelete: Restrict)
+  account       PaymentGatewayAccount     @relation(fields: [gatewayAccountId], references: [id], onDelete: Restrict)
+  events        PaymentTransactionEvent[]
+  webhookEvents PaymentWebhookEvent[]
+  refund        PaymentRefund?
+  waits         PaymentWait[]
+  releases      PaymentRelease[]
+
+  @@unique([gatewayAccountId, externalIdentifier])
+  @@unique([gatewayAccountId, externalTransactionId])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@index([sourceType, sourceId])
+  @@index([conversationId])
+  @@map("payment_transactions")
+}
+
+/// Histórico da transação (criação, mudanças de status, entregas, reembolsos).
+model PaymentTransactionEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  type          String
+  details       Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  transaction PaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId, createdAt])
+  @@map("payment_transaction_events")
+}
+
+/// Notificações recebidas do provedor (auditoria e idempotência). O corpo é guardado SEM tokens e dados pessoais.
+model PaymentWebhookEvent {
+  id               String                   @id @default(uuid()) @db.Uuid
+  gatewayAccountId String                   @map("gateway_account_id") @db.Uuid
+  transactionId    String?                  @map("transaction_id") @db.Uuid
+  eventType        String                   @map("event_type")
+  externalId       String?                  @map("external_id")
+  /// evento + entidade + estado: o mesmo aviso repetido cai aqui e não vira novo pagamento.
+  dedupeKey        String                   @map("dedupe_key")
+  validation       PaymentWebhookValidation
+  processing       PaymentWebhookProcessing @default(RECEIVED)
+  error            String?
+  payload          Json                     @default("{}")
+  receivedAt       DateTime                 @default(now()) @map("received_at")
+  processedAt      DateTime?                @map("processed_at")
+
+  account     PaymentGatewayAccount @relation(fields: [gatewayAccountId], references: [id], onDelete: Cascade)
+  transaction PaymentTransaction?   @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([gatewayAccountId, dedupeKey])
+  @@index([receivedAt])
+  @@index([transactionId])
+  @@map("payment_webhook_events")
+}
+
+/// Pedido de reembolso (um por transação: evita duplicidade).
+model PaymentRefund {
+  id               String              @id @default(uuid()) @db.Uuid
+  transactionId    String              @unique @map("transaction_id") @db.Uuid
+  externalRefundId String?             @map("external_refund_id")
+  status           PaymentRefundStatus @default(PENDING)
+  amountCents      Int?                @map("amount_cents")
+  reason           String
+  description      String?
+  requestedBy      String?             @map("requested_by")
+  error            String?
+  completedAt      DateTime?           @map("completed_at")
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+
+  transaction PaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@map("payment_refunds")
+}
+
+/// Como um fluxo/entregável escolhe o gateway: automático (padrão/roteamento) ou manual (conta exata).
+model PaymentFlowSetting {
+  id               String               @id @default(uuid()) @db.Uuid
+  /// flow | ai_deliverable
+  scopeType        String               @map("scope_type")
+  scopeId          String               @map("scope_id")
+  mode             PaymentSelectionMode @default(AUTOMATIC)
+  gatewayAccountId String?              @map("gateway_account_id") @db.Uuid
+  method           PaymentMethodKind    @default(PIX)
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+
+  @@unique([scopeType, scopeId])
+  @@map("payment_flow_settings")
+}
+
+/// Espera durável por um pagamento (bloco "Aguardar pagamento"): retoma por evento, nunca bloqueia.
+model PaymentWait {
+  id            String            @id @default(uuid()) @db.Uuid
+  transactionId String            @map("transaction_id") @db.Uuid
+  /// Identifica quem espera (ex.: fluxo + execução); a mesma chave não cria duas esperas.
+  resumeKey     String            @unique @map("resume_key")
+  status        PaymentWaitStatus @default(WAITING)
+  timeoutAt     DateTime?         @map("timeout_at")
+  /// COMPLETED, EXPIRED, CANCELED, FAILED, REFUNDED, CHARGED_BACK, TIMEOUT
+  outcome       String?
+  context       Json              @default("{}")
+  resumedAt     DateTime?         @map("resumed_at")
+  createdAt     DateTime          @default(now()) @map("created_at")
+
+  transaction PaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([status, timeoutAt])
+  @@index([transactionId])
+  @@map("payment_waits")
+}
+
+/// Liberação de conteúdo após o pagamento: a mesma (transação, conteúdo) só sai uma vez.
+model PaymentRelease {
+  id            String   @id @default(uuid()) @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  contentKey    String   @map("content_key")
+  releasedAt    DateTime @default(now()) @map("released_at")
+
+  transaction PaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@unique([transactionId, contentKey])
+  @@map("payment_releases")
 }

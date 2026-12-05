@@ -58,6 +58,8 @@ Use referências de variável da Railway (`${{Serviço.VAR}}`) sempre que possí
 | `REDIS_URL`               | `${{Redis.REDIS_URL}}`                                                            |
 | `CREDENTIALS_MASTER_KEY`  | a mesma da API (gateway; no worker, para o MultiZap AI ler a chave da OpenRouter) |
 | `CREDENTIALS_KEY_VERSION` | `1`                                                                               |
+| `WEB_ORIGIN`              | worker: mesma URL pública do painel (endereço do webhook de pagamentos)           |
+| `PAYMENTS_CUSTOMER_EMAIL` | worker, opcional: e-mail exigido pela AmploPay nas cobranças automáticas da IA    |
 | `REPORTS_TZ`              | opcional, padrão `America/Sao_Paulo` (somente worker; o mesmo da API)             |
 
 Defina também `PORT=8080` no worker e no gateway: o servidor de health check só sobe quando `PORT` está definida.

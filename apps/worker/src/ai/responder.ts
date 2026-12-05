@@ -42,6 +42,12 @@ import type { CredentialCipher } from '@multizap/shared/crypto';
 import { convertToVoiceNote } from '@multizap/media';
 import type { StorageDriver } from '@multizap/storage';
 import type { VoiceGenerator } from '../voice/generator';
+import {
+  buildPaymentMessages,
+  pixQrPng,
+  settleAiPayment,
+  type PaymentEngine,
+} from '@multizap/payments';
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -82,6 +88,10 @@ export interface ResponderDeps {
   storage?: StorageDriver;
   cipher: CredentialCipher | null;
   gateway: { send(cmd: GatewayCommand): Promise<unknown> };
+  /** Módulo de pagamentos: sem ele, itens com cobrança automática não geram PIX (ficam bloqueados). */
+  payments?: PaymentEngine;
+  /** E-mail exigido pela AmploPay quando o contato não tem um (configurado pelo administrador). */
+  customerEmail?: string;
   fetchImpl?: typeof fetch;
   appUrl?: string;
   log?: Log;
@@ -565,6 +575,10 @@ export class AiResponder {
       );
       return;
     }
+    if (r.payment && (await this.isGatewayItem(deliverableId))) {
+      await this.chargeViaGateway(conv, agent, r.delivery.id, r.payment, deliverableId);
+      return;
+    }
     if (r.payment) {
       const price = (r.payment.amountCents / 100).toFixed(2).replace('.', ',');
       await this.emitPlain(
@@ -588,6 +602,149 @@ export class AiResponder {
         accountId: conv.accountId,
         deliveryId: r.delivery.id,
       });
+  }
+
+  private async isGatewayItem(deliverableId: string) {
+    const d = await this.prisma.aiDeliverable.findUnique({
+      where: { id: deliverableId },
+      select: { gatewayPayment: true },
+    });
+    return !!d?.gatewayPayment;
+  }
+
+  /**
+   * Item com cobrança automática: cria a cobrança PIX no módulo de pagamentos, liga ao pedido e envia o
+   * QR Code e o "copia e cola". NADA é entregue aqui: o item só é liberado quando o provedor confirma o
+   * pagamento (ver `settleAiPayment`). Se não der para cobrar, o pedido é bloqueado e o administrador avisado.
+   */
+  private async chargeViaGateway(
+    conv: { id: string; accountId: string; title: string | null; phoneE164: string | null },
+    agent: { id: string },
+    deliveryId: string,
+    payment: { id: string; reference: string; amountCents: number },
+    deliverableId: string,
+  ) {
+    const { prisma } = this;
+    const fail = async (reason: string) => {
+      await prisma.aiPayment.updateMany({
+        where: { id: payment.id, status: 'PENDING' },
+        data: { status: 'CANCELED', note: reason },
+      });
+      await prisma.aiDelivery.updateMany({
+        where: { id: deliveryId, status: 'AWAITING_PAYMENT' },
+        data: { status: 'BLOCKED', reason },
+      });
+      await this.event(agent.id, 'DELIVERY', 'error', `Cobrança não gerada: ${reason}`, {
+        conversationId: conv.id,
+      });
+      await notify(prisma, {
+        severity: 'ERROR',
+        category: 'PROCESSING',
+        title: 'Não foi possível gerar a cobrança PIX',
+        message: `${conv.title ?? conv.phoneE164 ?? 'Contato'}: ${reason}`,
+        accountId: conv.accountId,
+        dedupeKey: `ai-charge-fail:${payment.id}`,
+      });
+    };
+    const engine = this.deps.payments;
+    if (!engine) return fail('o módulo de pagamentos não está configurado neste servidor.');
+    if (!this.deps.customerEmail)
+      return fail(
+        'a AmploPay exige o e-mail do cliente e o contato não tem um. Defina PAYMENTS_CUSTOMER_EMAIL.',
+      );
+    const item = await prisma.aiDeliverable.findUnique({
+      where: { id: deliverableId },
+      select: { name: true },
+    });
+    const setting = await prisma.paymentFlowSetting.findUnique({
+      where: { scopeType_scopeId: { scopeType: 'agent', scopeId: agent.id } },
+    });
+    let tx;
+    try {
+      tx = await engine.createCharge({
+        sourceType: 'ai_delivery',
+        sourceId: deliveryId,
+        conversationId: conv.id,
+        idempotencyKey: `ai-payment:${payment.id}`,
+        amountCents: payment.amountCents,
+        productName: item?.name ?? null,
+        description: `Pedido ${payment.reference}`,
+        customer: {
+          name: conv.title ?? conv.phoneE164 ?? 'Cliente',
+          email: this.deps.customerEmail,
+          phone: conv.phoneE164,
+        },
+        selection:
+          setting?.mode === 'MANUAL'
+            ? { mode: 'MANUAL', accountId: setting.gatewayAccountId }
+            : { mode: 'AUTOMATIC' },
+      });
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : 'erro ao criar a cobrança.');
+    }
+    await prisma.aiPayment.update({
+      where: { id: payment.id },
+      data: { paymentTransactionId: tx.id },
+    });
+    // A cobrança pode já ter sido paga/encerrada entre a criação e a ligação: confere.
+    if (tx.status !== 'PENDING') {
+      await settleAiPayment(prisma, tx, async (accountId, id) => {
+        await this.deps.gateway.send({ type: 'send-delivery', accountId, deliveryId: id });
+      });
+      if (tx.status !== 'COMPLETED') return fail('a cobrança não pôde ser criada no provedor.');
+      return;
+    }
+    const m = buildPaymentMessages(tx, {
+      instructions: `Pedido ${payment.reference}. Assim que o pagamento for confirmado, envio o item.`,
+    });
+    if (m.qrSource && this.deps.storage) {
+      const key = `media/out/${randomUUID()}.png`;
+      const png = await pixQrPng(m.qrSource);
+      await this.deps.storage.put(key, png, { contentType: 'image/png' });
+      await this.emitMedia(conv, agent, {
+        key,
+        mime: 'image/png',
+        size: png.length,
+        caption: m.caption,
+      });
+    } else {
+      await this.emitPlain(conv, agent, m.caption);
+    }
+    if (m.code) await this.emitPlain(conv, agent, m.code);
+  }
+
+  private async emitMedia(
+    conv: { id: string; accountId: string },
+    agent: { id: string },
+    media: { key: string; mime: string; size: number; caption: string },
+  ) {
+    const m = await this.prisma.$transaction(async (tx) => {
+      const msg = await tx.message.create({
+        data: {
+          accountId: conv.accountId,
+          conversationId: conv.id,
+          providerMessageId: `pending:${randomUUID()}`,
+          direction: 'OUTBOUND',
+          type: 'image',
+          body: media.caption,
+          mediaKey: media.key,
+          mediaMime: media.mime,
+          mediaSize: media.size,
+          mediaName: 'pix-qrcode.png',
+          status: 'PENDING',
+          sentAt: new Date(this.now()),
+        },
+      });
+      await tx.aiMessageLink.create({
+        data: { messageId: msg.id, agentId: agent.id, source: 'auto' },
+      });
+      return msg;
+    });
+    await this.deps.gateway.send({
+      type: 'send-reply',
+      accountId: conv.accountId,
+      messageId: m.id,
+    });
   }
 
   /** Mensagem de sistema ao contato (sem rascunho): enviada pelo mesmo caminho das respostas. */

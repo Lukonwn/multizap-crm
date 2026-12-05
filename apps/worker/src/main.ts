@@ -25,6 +25,13 @@ import {
 } from '@multizap/shared';
 import { Queue } from 'bullmq';
 import { cipherFromEnv, type CredentialCipher } from '@multizap/shared/crypto';
+import {
+  AmploPayAdapter,
+  PaymentEngine,
+  registerAdapter,
+  settleAiPayment,
+  sweepAiPayments,
+} from '@multizap/payments';
 import { onShutdown, startHealthServer, startHeartbeat } from '@multizap/shared/runtime';
 import { backupStorageFromEnv, storageFromEnv } from '@multizap/storage';
 import { ImportProcessor } from './imports/processor';
@@ -158,8 +165,44 @@ const voiceGenerator = new VoiceGenerator({
   appUrl: process.env.WEB_ORIGIN,
   log,
 });
+// Pagamentos: o worker cria as cobranças dos pedidos da IA e recupera avisos perdidos.
+registerAdapter(new AmploPayAdapter());
+const payments =
+  aiCipher && process.env.WEB_ORIGIN
+    ? new PaymentEngine({
+        prisma,
+        cipher: aiCipher,
+        webhookBaseUrl: `${process.env.WEB_ORIGIN.replace(/\/$/, '')}/api/webhooks/payments`,
+        log: (msg, extra) => log(msg, extra),
+      })
+    : null;
+const dispatchDelivery = async (accountId: string, deliveryId: string) => {
+  await gatewayQueue.add('send-delivery', { type: 'send-delivery', accountId, deliveryId });
+};
+if (payments) {
+  payments.onStatusChange(async ({ transaction }) => {
+    await settleAiPayment(prisma, transaction, dispatchDelivery).catch((err: unknown) =>
+      log('Falha ao liquidar pedido da IA', { err: String(err) }),
+    );
+  });
+  const paymentTick = async () => {
+    await payments
+      .reconcilePending()
+      .catch((err: unknown) => log('Falha ao conferir cobranças', { err: String(err) }));
+    await payments
+      .expireWaits()
+      .catch((err: unknown) => log('Falha ao expirar esperas', { err: String(err) }));
+    await sweepAiPayments(prisma, dispatchDelivery).catch((err: unknown) =>
+      log('Falha na varredura de pedidos', { err: String(err) }),
+    );
+  };
+  const paymentTimer = setInterval(() => void paymentTick(), 60_000);
+  paymentTimer.unref();
+}
 const responder = new AiResponder({
   prisma,
+  payments: payments ?? undefined,
+  customerEmail: process.env.PAYMENTS_CUSTOMER_EMAIL,
   voice: voiceGenerator,
   storage,
   cipher: aiCipher,

@@ -68,6 +68,9 @@ importers:
       '@multizap/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@multizap/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       '@multizap/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -110,6 +113,9 @@ importers:
       libphonenumber-js:
         specifier: ^1.12.0
         version: 1.13.17
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@22.20.5)
@@ -236,6 +242,9 @@ importers:
       '@multizap/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@multizap/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       '@multizap/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -281,6 +290,9 @@ importers:
       pg-copy-streams:
         specifier: 7.0.0
         version: 7.0.0
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
       unpdf:
         specifier: 2.2.2
         version: 2.2.2
@@ -340,6 +352,25 @@ importers:
   packages/integrations: {}
 
   packages/media: {}
+
+  packages/payments:
+    dependencies:
+      '@multizap/database':
+        specifier: workspace:*
+        version: link:../database
+      '@multizap/shared':
+        specifier: workspace:*
+        version: link:../shared
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
+      zod:
+        specifier: ^3.24.0
+        version: 3.25.76
+    devDependencies:
+      '@types/qrcode':
+        specifier: ^1.5.5
+        version: 1.5.6
 
   packages/shared:
     dependencies:

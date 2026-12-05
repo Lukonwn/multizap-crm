@@ -11,12 +11,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "qrcode": "^1.5.4",
     "@aws-sdk/client-s3": "3.1176.0",
     "@aws-sdk/lib-storage": "3.1176.0",
     "@multizap/ai": "workspace:*",
     "@multizap/database": "workspace:*",
     "@multizap/files": "workspace:*",
     "@multizap/media": "workspace:*",
+    "@multizap/payments": "workspace:*",
     "@multizap/shared": "workspace:*",
     "@multizap/storage": "workspace:*",
     "@multizap/tools": "workspace:*",

@@ -41,6 +41,13 @@ import { aiKnowledgeRoutes } from './modules/ai/knowledge-routes';
 import { aiGeneratorRoutes } from './modules/ai/generator-routes';
 import { aiDeliverableRoutes } from './modules/ai/deliverable-routes';
 import { aiAnalyticsRoutes } from './modules/ai/analytics-routes';
+import { paymentRoutes } from './modules/payments/routes';
+import {
+  AmploPayAdapter,
+  PaymentEngine,
+  registerAdapter,
+  settleAiPayment,
+} from '@multizap/payments';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -60,6 +67,8 @@ declare module 'fastify' {
     cipher: CredentialCipher | null;
     /** fetch usado nas chamadas à OpenRouter (injetável nos testes). */
     aiFetch: typeof fetch;
+    /** Motor de pagamentos (null sem CREDENTIALS_MASTER_KEY). */
+    payments: PaymentEngine | null;
   }
 }
 
@@ -132,6 +141,25 @@ export async function buildApp({
   app.decorate('systemQueues', systemQueues);
   app.decorate('cipher', cipher);
   app.decorate('aiFetch', aiFetch);
+  registerAdapter(new AmploPayAdapter());
+  app.decorate(
+    'payments',
+    cipher
+      ? new PaymentEngine({
+          prisma,
+          cipher,
+          webhookBaseUrl: `${config.webOrigin.replace(/\/$/, '')}/api/webhooks/payments`,
+          log: (msg, extra) => app.log.info({ ...extra }, msg),
+        })
+      : null,
+  );
+
+  // Pagamento confirmado/encerrado no gateway → atualiza o pedido do MultiZap AI e libera a entrega.
+  app.payments?.onStatusChange(async ({ transaction }) => {
+    await settleAiPayment(prisma, transaction, async (accountId, deliveryId) => {
+      await app.gateway?.send({ type: 'send-delivery', accountId, deliveryId });
+    }).catch((err) => app.log.error({ err: String(err) }, 'Falha ao liquidar pedido da IA'));
+  });
 
   await app.register(sensible);
   await app.register(multipart, {
@@ -197,6 +225,7 @@ export async function buildApp({
   await app.register(aiGeneratorRoutes);
   await app.register(aiDeliverableRoutes);
   await app.register(aiAnalyticsRoutes);
+  await app.register(paymentRoutes);
 
   return app;
 }

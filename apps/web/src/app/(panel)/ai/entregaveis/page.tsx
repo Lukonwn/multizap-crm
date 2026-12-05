@@ -38,6 +38,7 @@ interface Form {
   adultOnly: boolean;
   approval: 'AUTO' | 'MANUAL';
   requiresPayment: boolean;
+  gatewayPayment: boolean;
   price: string;
   paymentInstructions: string;
   enabled: boolean;
@@ -52,6 +53,7 @@ const blank: Form = {
   adultOnly: false,
   approval: 'MANUAL',
   requiresPayment: false,
+  gatewayPayment: false,
   price: '',
   paymentInstructions: '',
   enabled: true,
@@ -66,6 +68,7 @@ const toForm = (d: AiDeliverableDTO): Form => ({
   adultOnly: d.adultOnly,
   approval: d.approval,
   requiresPayment: d.requiresPayment,
+  gatewayPayment: d.gatewayPayment,
   price: d.priceCents ? (d.priceCents / 100).toFixed(2).replace('.', ',') : '',
   paymentInstructions: d.paymentInstructions ?? '',
   enabled: d.enabled,
@@ -99,8 +102,9 @@ function ItemModal({ item, onClose }: { item: AiDeliverableDTO | null; onClose: 
       adultOnly: f.adultOnly,
       approval: f.approval,
       requiresPayment: f.requiresPayment,
+      gatewayPayment: f.requiresPayment && f.gatewayPayment,
       priceCents: f.requiresPayment ? toCents(f.price) : null,
-      paymentInstructions: f.requiresPayment ? f.paymentInstructions : '',
+      paymentInstructions: f.requiresPayment && !f.gatewayPayment ? f.paymentInstructions : '',
       enabled: f.enabled,
     };
     save.mutate(
@@ -269,7 +273,23 @@ function ItemModal({ item, onClose }: { item: AiDeliverableDTO | null; onClose: 
                 onChange={(e) => set({ price: e.target.value })}
               />
             </Field>
-            <div className="sm:col-span-2">
+            <label className="flex items-start gap-2 text-sm text-fg sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={f.gatewayPayment}
+                onChange={(e) => set({ gatewayPayment: e.target.checked })}
+                className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]"
+              />
+              <span>
+                Cobrar por PIX automaticamente (Pagamentos → Gateways)
+                <span className="block text-xs text-subtle">
+                  O sistema gera o QR Code e o copia e cola, envia ao contato e só entrega o item
+                  quando o provedor confirmar o pagamento. A conta usada é a padrão, ou a escolhida
+                  para o agente.
+                </span>
+              </span>
+            </label>
+            <div className={`sm:col-span-2 ${f.gatewayPayment ? 'hidden' : ''}`}>
               <Field
                 label="Como pagar (o agente repassa ao contato)"
                 htmlFor="d-pay"

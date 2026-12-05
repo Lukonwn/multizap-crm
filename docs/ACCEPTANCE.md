@@ -39,6 +39,7 @@ O CI roda, a cada push: formatação, checagem de tipos, 571 testes de unidade e
 
 ## Limitações conhecidas
 
+- **Pagamentos:** só PIX/AmploPay; testado apenas com provedor simulado (nenhuma cobrança real). O caminho do teste de credenciais é inferido, o e-mail do cliente exige `PAYMENTS_CUSTOMER_EMAIL`, não há Flow Builder (os 6 blocos são serviços) nem isolamento por organização (sistema de um administrador). Ver [ADR 0010](adr/0010-pagamentos-multi-gateway.md) e [PAYMENTS.md](PAYMENTS.md).
 - **Laboratório de Vozes:** o Gemini 3.8 Flash TTS usa vozes prontas e **não clona**; a clonagem vale para os modelos que
   o catálogo da OpenRouter marca com áudio de referência. **Conversão de voz para voz não existe na OpenRouter**: a aba
   mostra "indisponível" (ver [ADR 0009](adr/0009-laboratorio-de-vozes.md)). Agentes respondem em áudio só no modo automático.

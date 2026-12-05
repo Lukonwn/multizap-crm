@@ -518,6 +518,8 @@ const deliverableBase = z.object({
   adultOnly: z.boolean().default(false),
   approval: z.enum(['AUTO', 'MANUAL']).default('MANUAL'),
   requiresPayment: z.boolean().default(false),
+  /** Cobrança automática (PIX) pelo módulo de pagamentos; o item só é entregue após a confirmação do provedor. */
+  gatewayPayment: z.boolean().default(false),
   priceCents: z.coerce
     .number()
     .int()
@@ -536,6 +538,7 @@ export function checkDeliverable(
     assetId?: string | null;
     text?: string | null;
     requiresPayment: boolean;
+    gatewayPayment?: boolean;
     priceCents?: number | null;
     paymentInstructions?: string | null;
   },
@@ -561,7 +564,7 @@ export function checkDeliverable(
       path: ['priceCents'],
       message: 'Informe o preço do item pago.',
     });
-  if (v.requiresPayment && !v.paymentInstructions)
+  if (v.requiresPayment && !v.gatewayPayment && !v.paymentInstructions)
     ctx.addIssue({
       code: 'custom',
       path: ['paymentInstructions'],
@@ -585,6 +588,7 @@ export interface AiDeliverableDTO {
   adultOnly: boolean;
   approval: 'AUTO' | 'MANUAL';
   requiresPayment: boolean;
+  gatewayPayment: boolean;
   priceCents: number | null;
   paymentInstructions: string | null;
   enabled: boolean;

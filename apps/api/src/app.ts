@@ -42,6 +42,7 @@ import { aiGeneratorRoutes } from './modules/ai/generator-routes';
 import { aiDeliverableRoutes } from './modules/ai/deliverable-routes';
 import { aiAnalyticsRoutes } from './modules/ai/analytics-routes';
 import { paymentRoutes } from './modules/payments/routes';
+import { flowRoutes } from './modules/flows/routes';
 import {
   AmploPayAdapter,
   PaymentEngine,
@@ -226,6 +227,7 @@ export async function buildApp({
   await app.register(aiDeliverableRoutes);
   await app.register(aiAnalyticsRoutes);
   await app.register(paymentRoutes);
+  await app.register(flowRoutes);
 
   return app;
 }

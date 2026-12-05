@@ -25,6 +25,8 @@ import {
 } from '@multizap/shared';
 import { Queue } from 'bullmq';
 import { cipherFromEnv, type CredentialCipher } from '@multizap/shared/crypto';
+import { FlowRunner } from '@multizap/flows';
+import { createFlowSender } from './flows/sender';
 import {
   AmploPayAdapter,
   PaymentEngine,
@@ -199,6 +201,26 @@ if (payments) {
   const paymentTimer = setInterval(() => void paymentTick(), 60_000);
   paymentTimer.unref();
 }
+// Flow Builder: executa os fluxos (gatilho por palavra-chave, esperas, pagamento) e retoma os pendentes.
+const flowRunner = new FlowRunner({
+  prisma,
+  payments,
+  sender: createFlowSender({
+    prisma,
+    storage,
+    gateway: { send: (cmd) => gatewayQueue.add(cmd.type, cmd) },
+  }),
+  defaultCustomerEmail: process.env.PAYMENTS_CUSTOMER_EMAIL,
+  log,
+});
+const flowTimer = setInterval(
+  () =>
+    void flowRunner
+      .tick()
+      .catch((err: unknown) => log('Falha ao retomar fluxos', { err: String(err) })),
+  5_000,
+);
+flowTimer.unref();
 const responder = new AiResponder({
   prisma,
   payments: payments ?? undefined,
@@ -213,6 +235,31 @@ const responder = new AiResponder({
 const aiWorker = new Worker<AiInboundJob>(
   AI_QUEUE,
   async (job) => {
+    // Fluxo ativo (ou palavra-chave de um fluxo) tem prioridade: a IA não responde a essa mensagem.
+    const inbound = await prisma.message.findUnique({
+      where: { id: job.data.messageId },
+      select: {
+        direction: true,
+        type: true,
+        body: true,
+        conversation: { select: { remoteJid: true } },
+      },
+    });
+    if (
+      inbound?.direction === 'INBOUND' &&
+      /@(s\.whatsapp\.net|lid)$/.test(inbound.conversation.remoteJid) &&
+      !(await isOperationsPaused(prisma))
+    ) {
+      const handled = await flowRunner.handleInbound({
+        conversationId: job.data.conversationId,
+        accountId: job.data.accountId,
+        text: inbound.type === 'text' ? inbound.body : null,
+      });
+      if (handled === 'consumed') {
+        log('Mensagem tratada por fluxo', { messageId: job.data.messageId });
+        return;
+      }
+    }
     const out = await responder.handle(job.data);
     log('Atendimento da IA', { messageId: job.data.messageId, ...out });
   },

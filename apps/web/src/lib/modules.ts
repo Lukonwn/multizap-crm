@@ -7,6 +7,7 @@ import {
   Megaphone,
   MessagesSquare,
   Wallet,
+  Workflow,
   Settings,
   Smartphone,
   Users,
@@ -162,6 +163,15 @@ export const MODULES: ModuleDef[] = [
       'Backups e restauração',
       'Pausa global de operações',
     ],
+  },
+  {
+    key: 'flows',
+    href: '/fluxos',
+    label: 'Fluxos',
+    icon: Workflow,
+    phase: 10,
+    description: 'Automações de conversa com cobrança PIX e entrega após o pagamento.',
+    upcoming: [],
   },
   {
     key: 'payments',

@@ -107,7 +107,18 @@ const ingest = new InboxIngest(prisma, storage, log, async (m) => {
     where: { accountId: m.accountId, agent: { status: 'ACTIVE' } },
     select: { id: true },
   });
-  if (!active) return;
+  if (!active) {
+    // Sem agente de IA, a mensagem ainda interessa se houver fluxo ativo para esta instância.
+    const flow = await prisma.flow.findFirst({
+      where: { status: 'ACTIVE', OR: [{ accountId: null }, { accountId: m.accountId }] },
+      select: { id: true },
+    });
+    const running = await prisma.flowRun.findFirst({
+      where: { conversationId: m.conversationId, status: { in: ['RUNNING', 'WAITING'] } },
+      select: { id: true },
+    });
+    if (!flow && !running) return;
+  }
   await aiQueue.add('inbound', m, { jobId: `ai-${m.messageId}`, delay: AI_DEBOUNCE_MS });
 });
 const manager = new SessionManager(prisma, redis, factory, store, locks, {

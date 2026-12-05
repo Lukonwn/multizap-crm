@@ -1840,3 +1840,94 @@ model PaymentRelease {
   @@unique([transactionId, contentKey])
   @@map("payment_releases")
 }
+
+// ─── Flow Builder ────────────────────────────────────────────────────────────
+
+enum FlowStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+}
+
+enum FlowTriggerType {
+  KEYWORD // começa quando o contato escreve uma das palavras-chave
+  MANUAL // só começa quando o administrador inicia numa conversa
+}
+
+enum FlowRunStatus {
+  RUNNING
+  WAITING // esperando pagamento, resposta ou um prazo
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+model Flow {
+  id          String          @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  status      FlowStatus      @default(DRAFT)
+  triggerType FlowTriggerType @default(KEYWORD) @map("trigger_type")
+  /// Palavras-chave (em minúsculas, sem acento) do gatilho KEYWORD.
+  keywords    String[]
+  /// Instância em que o fluxo vale; vazio = todas.
+  accountId   String?         @map("account_id") @db.Uuid
+  /// Árvore de passos (validada pelo @multizap/flows).
+  definition  Json            @default("{\"steps\":[]}")
+  version     Int             @default(1)
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  runs FlowRun[]
+
+  @@index([status, triggerType])
+  @@map("flows")
+}
+
+model FlowRun {
+  id             String        @id @default(uuid()) @db.Uuid
+  flowId         String        @map("flow_id") @db.Uuid
+  /// Versão do fluxo no momento do início: editar o fluxo não altera execuções em andamento.
+  flowVersion    Int           @map("flow_version")
+  program        Json
+  conversationId String        @map("conversation_id") @db.Uuid
+  accountId      String        @map("account_id") @db.Uuid
+  status         FlowRunStatus @default(RUNNING)
+  /// Próxima instrução a executar.
+  pc             Int           @default(0)
+  context        Json          @default("{}")
+  /// payment | reply | delay
+  waitKind       String?       @map("wait_kind")
+  waitUntil      DateTime?     @map("wait_until")
+  /// Reserva curta: só um processo avança a execução por vez.
+  lockedUntil    DateTime?     @map("locked_until")
+  error          String?
+  startedBy      String        @default("keyword") @map("started_by")
+  startedAt      DateTime      @default(now()) @map("started_at")
+  finishedAt     DateTime?     @map("finished_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  flow  Flow          @relation(fields: [flowId], references: [id], onDelete: Restrict)
+  steps FlowRunStep[]
+
+  @@index([conversationId, status])
+  @@index([status, waitUntil])
+  @@index([flowId, startedAt])
+  @@map("flow_runs")
+}
+
+model FlowRunStep {
+  id        String   @id @default(uuid()) @db.Uuid
+  runId     String   @map("run_id") @db.Uuid
+  pc        Int
+  type      String
+  /// ok | wait | error | skip
+  outcome   String
+  details   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  run FlowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, createdAt])
+  @@map("flow_run_steps")
+}

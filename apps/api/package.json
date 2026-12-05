@@ -20,6 +20,7 @@
     "@fastify/rate-limit": "^10.2.1",
     "@fastify/sensible": "^6.0.2",
     "@multizap/ai": "workspace:*",
+    "@multizap/flows": "workspace:*",
     "@multizap/payments": "workspace:*",
     "@multizap/database": "workspace:*",
     "@multizap/files": "workspace:*",

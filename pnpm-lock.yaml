@@ -62,6 +62,9 @@ importers:
       '@multizap/files':
         specifier: workspace:*
         version: link:../../packages/files
+      '@multizap/flows':
+        specifier: workspace:*
+        version: link:../../packages/flows
       '@multizap/integrations':
         specifier: workspace:*
         version: link:../../packages/integrations
@@ -239,6 +242,9 @@ importers:
       '@multizap/files':
         specifier: workspace:*
         version: link:../../packages/files
+      '@multizap/flows':
+        specifier: workspace:*
+        version: link:../../packages/flows
       '@multizap/media':
         specifier: workspace:*
         version: link:../../packages/media
@@ -348,6 +354,21 @@ importers:
       iconv-lite:
         specifier: ^0.6.3
         version: 0.6.3
+
+  packages/flows:
+    dependencies:
+      '@multizap/database':
+        specifier: workspace:*
+        version: link:../database
+      '@multizap/payments':
+        specifier: workspace:*
+        version: link:../payments
+      '@multizap/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: ^3.24.0
+        version: 3.25.76
 
   packages/integrations: {}
 

@@ -18,6 +18,7 @@
     "@multizap/database": "workspace:*",
     "@multizap/files": "workspace:*",
     "@multizap/media": "workspace:*",
+    "@multizap/flows": "workspace:*",
     "@multizap/payments": "workspace:*",
     "@multizap/shared": "workspace:*",
     "@multizap/storage": "workspace:*",

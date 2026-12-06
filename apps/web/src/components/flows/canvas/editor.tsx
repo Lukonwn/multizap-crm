@@ -345,6 +345,10 @@ function Canvas({ flow }: { flow: FlowDTO }) {
     }));
 
   const err = (save.error ?? status.error ?? del.error) as Error | null;
+  const needsKeyword = !!err && /palavra-chave/i.test(err.message);
+  useEffect(() => {
+    if (needsKeyword) setSettings(true);
+  }, [needsKeyword]);
   const serverProblems =
     err instanceof ApiError && Array.isArray(err.fields?.definition) ? err.fields.definition : [];
 
@@ -657,7 +661,7 @@ function Canvas({ flow }: { flow: FlowDTO }) {
           <Field
             label="Palavras-chave que iniciam o fluxo (separe por vírgula)"
             htmlFor="f-kw"
-            hint="Ex.: quero o curso, informações. Sem diferenciar maiúsculas e acentos."
+            hint="Obrigatório para ativar: quando o contato escrever uma delas, o fluxo começa. Ex.: quero o curso, informações."
           >
             <Input
               id="f-kw"

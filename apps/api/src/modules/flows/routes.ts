@@ -210,7 +210,11 @@ export async function flowRoutes(app: FastifyInstance) {
           definition: dto.problems.map((p) => p.message),
         });
       if (cur.triggerType === 'KEYWORD' && !cur.keywords.length)
-        throw new AppError(422, 'FLOW_INVALID', 'Informe ao menos uma palavra-chave para ativar.');
+        throw new AppError(
+          422,
+          'FLOW_INVALID',
+          'Defina a palavra-chave que inicia o fluxo (engrenagem ⚙ no topo → Configurações do fluxo), salve e ative de novo.',
+        );
       const assetIds = [
         ...new Set(
           readGraph(cur.definition).graph.nodes.flatMap((n) => {

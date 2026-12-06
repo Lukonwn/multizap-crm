@@ -23,6 +23,7 @@ import {
   type RadarOfferDTO,
 } from '@/lib/radar';
 import { Textarea } from '@/components/ai/textarea';
+import { ImportBatch } from './import-modal';
 import { OFFER_LABEL, KindLabel, NicheDot, OfferBadge, PostBadge, errMsg } from './common';
 
 const toCents = (v: string) => {
@@ -373,6 +374,7 @@ export function RadarOffersTab() {
   const [f, setF] = useState({ nicheId: '', status: '', minDiscount: '', category: '', q: '' });
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const q = useRadarOffers({ ...f, page });
   const open = q.data?.items.find((o) => o.id === openId);
@@ -424,7 +426,10 @@ export function RadarOffersTab() {
         <div className="w-44">
           <Input aria-label="Buscar" placeholder="Buscar produto" value={f.q} onChange={set('q')} />
         </div>
-        <Button className="ml-auto" onClick={() => setAdding(true)}>
+        <Button className="ml-auto" variant="secondary" onClick={() => setImporting(true)}>
+          Importar em lote
+        </Button>
+        <Button onClick={() => setAdding(true)}>
           <Plus className="h-4 w-4" /> Cadastrar produto
         </Button>
       </Card>
@@ -488,6 +493,7 @@ export function RadarOffersTab() {
           </Button>
         </div>
       )}
+      {importing && <ImportBatch onClose={() => setImporting(false)} />}
       {adding && <AddProduct onClose={() => setAdding(false)} />}
       {open && <OfferDetail offer={open} onClose={() => setOpenId(null)} />}
     </div>

@@ -57,7 +57,7 @@ export function checkAffiliateUrl(url: string, productUrl?: string | null): stri
   }
   if (u.protocol !== 'https:') return 'O link precisa começar com https://.';
   if (u.username || u.password) return 'O link não pode conter usuário ou senha.';
-  if (productUrl) {
+  if (productUrl && !isAffiliateLink(url)) {
     try {
       const strip = (x: URL) => `${x.hostname}${x.pathname}`.replace(/\/+$/, '').toLowerCase();
       const p = new URL(productUrl);
@@ -69,6 +69,8 @@ export function checkAffiliateUrl(url: string, productUrl?: string | null): stri
   }
   return null;
 }
+
+import { isAffiliateLink } from './radar-import';
 
 // ─── Esquemas de entrada ───────────────────────────────────────────────────
 

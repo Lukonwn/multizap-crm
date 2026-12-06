@@ -160,6 +160,27 @@ describe('Radar API', () => {
     );
   });
 
+  it('importação em lote: link curto de afiliado, linhas ruins não derrubam as boas', async () => {
+    const { nicheId } = await seed();
+    const r = await send('POST', '/radar/products/import', {
+      items: [
+        product(nicheId, {
+          url: 'https://meli.la/2S9TWdD',
+          affiliateUrl: 'https://meli.la/2S9TWdD',
+        }),
+        product(nicheId, {
+          url: 'https://produto.mercadolivre.com.br/MLB-9-b',
+          affiliateUrl: 'http://x',
+        }),
+      ],
+    });
+    expect(r.statusCode).toBe(201);
+    const [a, b] = r.json().results;
+    expect(a.ok).toBe(true);
+    expect(a.status).toBe('PENDING_REVIEW');
+    expect(b.ok).toBe(false);
+  });
+
   it('painel responde sem números inventados', async () => {
     await seed();
     const r = await get('/radar/dashboard');

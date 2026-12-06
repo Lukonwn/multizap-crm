@@ -127,6 +127,7 @@ function Canvas({ flow }: { flow: FlowDTO }) {
   const [edges, setEdges] = useState<Edge[]>(initial.edges);
   const [name, setName] = useState(flow.name);
   const [description, setDescription] = useState(flow.description ?? '');
+  const [trigger, setTrigger] = useState<FlowDTO['triggerType']>(flow.triggerType);
   const [keywords, setKeywords] = useState(flow.keywords.join(', '));
   const [accountId, setAccountId] = useState(flow.accountId ?? '');
   const [dirty, setDirty] = useState(false);
@@ -360,6 +361,7 @@ function Canvas({ flow }: { flow: FlowDTO }) {
         json: {
           name,
           description,
+          triggerType: trigger,
           keywords: keywords
             .split(',')
             .map((k) => k.trim())
@@ -658,20 +660,42 @@ function Canvas({ flow }: { flow: FlowDTO }) {
         footer={<Button onClick={() => setSettings(false)}>Pronto</Button>}
       >
         <div className="space-y-4 p-5">
-          <Field
-            label="Palavras-chave que iniciam o fluxo (separe por vírgula)"
-            htmlFor="f-kw"
-            hint="Obrigatório para ativar: quando o contato escrever uma delas, o fluxo começa. Ex.: quero o curso, informações."
-          >
-            <Input
-              id="f-kw"
-              value={keywords}
+          <Field label="Quando o fluxo começa" htmlFor="f-trigger">
+            <Select
+              id="f-trigger"
+              value={trigger}
               onChange={(e) => {
-                setKeywords(e.target.value);
+                setTrigger(e.target.value as FlowDTO['triggerType']);
                 setDirty(true);
               }}
-            />
+            >
+              <option value="ANY">Qualquer mensagem recebida</option>
+              <option value="KEYWORD">Só com palavra-chave</option>
+            </Select>
           </Field>
+          {trigger === 'ANY' && (
+            <p className="rounded-lg bg-accent-soft px-3 py-2 text-xs text-fg">
+              Qualquer mensagem (texto, áudio, imagem…) de quem não está em outro fluxo inicia este.
+              O mesmo contato só reinicia depois de 24 h. Se houver fluxo por palavra-chave que
+              combine, ele vence.
+            </p>
+          )}
+          {trigger === 'KEYWORD' && (
+            <Field
+              label="Palavras-chave que iniciam o fluxo (separe por vírgula)"
+              htmlFor="f-kw"
+              hint="Obrigatório para ativar: quando o contato escrever uma delas, o fluxo começa. Ex.: quero o curso, informações."
+            >
+              <Input
+                id="f-kw"
+                value={keywords}
+                onChange={(e) => {
+                  setKeywords(e.target.value);
+                  setDirty(true);
+                }}
+              />
+            </Field>
+          )}
           <Field label="Instância" htmlFor="f-acc" hint="Em qual WhatsApp o fluxo vale.">
             <Select
               id="f-acc"

@@ -1852,6 +1852,7 @@ enum FlowStatus {
 enum FlowTriggerType {
   KEYWORD // começa quando o contato escreve uma das palavras-chave
   MANUAL // só começa quando o administrador inicia numa conversa
+  ANY // começa com qualquer mensagem de quem não está em um fluxo (1 vez a cada 24 h por contato)
 }
 
 enum FlowRunStatus {

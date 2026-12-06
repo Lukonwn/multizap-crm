@@ -187,7 +187,9 @@ export default function FlowsPage() {
                   <p className="text-xs text-subtle">
                     {f.triggerType === 'KEYWORD'
                       ? `Palavras-chave: ${f.keywords.join(', ') || '—'}`
-                      : 'Início manual'}{' '}
+                      : f.triggerType === 'ANY'
+                        ? 'Qualquer mensagem'
+                        : 'Início manual'}{' '}
                     ·{' '}
                     {
                       f.definition.nodes.filter((n) => n.type !== 'start' && n.type !== 'note')

@@ -9,7 +9,7 @@ export interface FlowDTO {
   name: string;
   description: string | null;
   status: 'DRAFT' | 'ACTIVE' | 'PAUSED';
-  triggerType: 'KEYWORD' | 'MANUAL';
+  triggerType: 'KEYWORD' | 'MANUAL' | 'ANY';
   keywords: string[];
   accountId: string | null;
   definition: FlowGraph;

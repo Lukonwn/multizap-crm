@@ -24,7 +24,7 @@ const keywords = z
 const flowInput = z.object({
   name: z.string().trim().min(2, 'Informe um nome.').max(100),
   description: z.string().trim().max(400).nullish(),
-  triggerType: z.enum(['KEYWORD', 'MANUAL']).default('KEYWORD'),
+  triggerType: z.enum(['KEYWORD', 'MANUAL', 'ANY']).default('KEYWORD'),
   keywords: keywords.default([]),
   accountId: z.string().uuid().nullish(),
   definition: flowGraphSchema.default(emptyGraph()),
@@ -33,7 +33,7 @@ const flowInput = z.object({
 const flowUpdate = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   description: z.string().trim().max(400).nullish(),
-  triggerType: z.enum(['KEYWORD', 'MANUAL']).optional(),
+  triggerType: z.enum(['KEYWORD', 'MANUAL', 'ANY']).optional(),
   keywords: keywords.optional(),
   accountId: z.string().uuid().nullish(),
   definition: flowGraphSchema.optional(),

@@ -1,0 +1,1 @@
+ALTER TYPE "FlowTriggerType" ADD VALUE IF NOT EXISTS 'ANY';

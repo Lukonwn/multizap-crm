@@ -32,7 +32,8 @@ configurações), Order Bump, Upsell, Downsell, Grupo Temporário. Não têm exe
 
 ## Como funciona
 
-- Escrever uma palavra-chave inicia o fluxo (uma execução por conversa). Durante a execução a IA não responde.
+- **Gatilho**: em Configurações do fluxo, escolha _Qualquer mensagem recebida_ (começa com qualquer mensagem, inclusive áudio/imagem, de quem não está em um fluxo; o mesmo contato só reinicia após 24 h) ou _Só com palavra-chave_ (palavra-chave vence quando as duas existem). Uma execução por conversa.
+- Escrever uma palavra-chave inicia o fluxo. Durante a execução a IA não responde.
 - O worker avança as execuções a cada 5 s; pagamento confirmado retoma o fluxo no próximo ciclo.
 - **Desempenho** mostra, por bloco, quantas execuções passaram, quantas aguardam e quantos erros. **Fluxos →
   Execuções recentes** mostra cada execução com variáveis e passos; dá para cancelar.

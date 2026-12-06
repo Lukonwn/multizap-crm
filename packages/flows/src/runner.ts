@@ -54,6 +54,8 @@ type Ctx = Record<string, string | number | null>;
 const ACTIVE: ('RUNNING' | 'WAITING')[] = ['RUNNING', 'WAITING'];
 const LOCK_MS = 90_000;
 const MAX_STEPS_PER_ADVANCE = 200;
+/** Gatilho "qualquer mensagem": o mesmo contato só reinicia o fluxo depois disso. */
+const ANY_COOLDOWN_MS = 24 * 3600_000;
 
 const brl = (cents: number) =>
   (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -163,16 +165,32 @@ export class FlowRunner {
       }
       return 'consumed';
     }
-    if (!input.text) return 'ignored';
     const flows = await this.prisma.flow.findMany({
       where: {
         status: 'ACTIVE',
-        triggerType: 'KEYWORD',
+        triggerType: { in: ['KEYWORD', 'ANY'] },
         OR: [{ accountId: null }, { accountId: input.accountId }],
       },
       orderBy: { createdAt: 'asc' },
     });
-    const flow = flows.find((f) => matchesKeyword(input.text!, f.keywords));
+    // Palavra-chave tem prioridade; "qualquer mensagem" vale quando nenhuma palavra-chave bateu.
+    let flow = input.text
+      ? flows.find((f) => f.triggerType === 'KEYWORD' && matchesKeyword(input.text!, f.keywords))
+      : undefined;
+    if (!flow) {
+      const any = flows.find((f) => f.triggerType === 'ANY');
+      if (any) {
+        const since = new Date(this.now().getTime() - ANY_COOLDOWN_MS);
+        const recent = await this.prisma.flowRun.findFirst({
+          where: {
+            flowId: any.id,
+            conversationId: input.conversationId,
+            startedAt: { gt: since },
+          },
+        });
+        if (!recent) flow = any;
+      }
+    }
     if (!flow) return 'ignored';
     try {
       const created = await this.createRun(flow.id, input.conversationId, 'keyword');

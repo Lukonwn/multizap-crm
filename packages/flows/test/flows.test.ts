@@ -368,6 +368,32 @@ describe('execução', () => {
     expect(sent.slice(3)).toEqual(['txt:um', 'txt:de novo?']);
   });
 
+  it('gatilho "qualquer mensagem": inicia com texto ou mídia, palavra-chave vence, 24 h por contato', async () => {
+    const anyFlow = await makeFlow(graph([['a', 'text', { text: 'Bem-vinda!' }]], ['start > a']), {
+      triggerType: 'ANY',
+      keywords: [],
+      name: 'Boas-vindas',
+    });
+    expect(await runner.handleInbound({ conversationId: convId, accountId, text: null })).toBe(
+      'consumed',
+    );
+    expect(sent).toEqual(['txt:Bem-vinda!']);
+    // mesmo contato logo depois: não reinicia
+    expect(await runner.handleInbound({ conversationId: convId, accountId, text: 'oi' })).toBe(
+      'ignored',
+    );
+    t = new Date(t.getTime() + 25 * 3600_000);
+    expect(await runner.handleInbound({ conversationId: convId, accountId, text: 'oi' })).toBe(
+      'consumed',
+    );
+    expect(await prisma.flowRun.count({ where: { flowId: anyFlow.id } })).toBe(2);
+    // com palavra-chave que combina, o fluxo da palavra-chave vence
+    await prisma.flowRun.updateMany({ data: { status: 'COMPLETED' } });
+    const kw = await makeFlow(SALE);
+    await runner.handleInbound({ conversationId: convId, accountId, text: 'quero o curso' });
+    expect(await prisma.flowRun.count({ where: { flowId: kw.id } })).toBe(1);
+  });
+
   it('uma execução por conversa; início manual exige fluxo ativo; cancelar para tudo', async () => {
     const flow = await makeFlow();
     const draft = await makeFlow(SALE, { status: 'DRAFT', name: 'Rascunho' });

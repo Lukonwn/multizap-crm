@@ -62,7 +62,7 @@ beforeEach(async () => {
   );
   created = 0;
   sent = [];
-  t = new Date('2026-12-06T10:00:00Z');
+  t = new Date(); // relógio real: startedAt vem do banco
   registerAdapter(new AmploPayAdapter({ fetchImpl: sim }));
   payments = new PaymentEngine({
     prisma,

@@ -106,6 +106,10 @@ export interface WaConnection {
   profilePictureUrl?(jid: string): Promise<string | null>;
   /** Envia uma mensagem individual. Retorna o id atribuído pelo WhatsApp. */
   sendMessage(jid: string, message: OutgoingMessage): Promise<{ id: string; timestamp: number }>;
+  /** Grupos de que a instância participa (Radar de Ofertas). */
+  listGroups?(): Promise<{ jid: string; name: string; participants: number }[]>;
+  /** Resolve um canal pelo código de convite (Radar de Ofertas). Null se não existir. */
+  resolveChannel?(invite: string): Promise<{ jid: string; name: string } | null>;
   /** Mostra "digitando…" ou o apaga em uma conversa individual. */
   sendPresence?(jid: string, state: 'composing' | 'recording' | 'paused'): Promise<void>;
 }

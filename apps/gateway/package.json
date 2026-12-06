@@ -15,6 +15,7 @@
     "@aws-sdk/lib-storage": "3.1176.0",
     "@multizap/database": "workspace:*",
     "@multizap/integrations": "workspace:*",
+    "@multizap/radar": "workspace:*",
     "@multizap/shared": "workspace:*",
     "@multizap/storage": "workspace:*",
     "@prisma/client": "6.19.3",

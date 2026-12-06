@@ -5,6 +5,7 @@ import {
   Images,
   LayoutDashboard,
   Megaphone,
+  Radar,
   MessagesSquare,
   Wallet,
   Workflow,
@@ -171,6 +172,15 @@ export const MODULES: ModuleDef[] = [
     icon: Workflow,
     phase: 10,
     description: 'Automações de conversa com cobrança PIX e entrega após o pagamento.',
+    upcoming: [],
+  },
+  {
+    key: 'radar',
+    href: '/radar',
+    label: 'Radar de Ofertas',
+    icon: Radar,
+    phase: 10,
+    description: 'Ofertas validadas e publicadas nos seus grupos e canais, com limites e fila.',
     upcoming: [],
   },
   {

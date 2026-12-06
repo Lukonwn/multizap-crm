@@ -222,6 +222,8 @@ model Account {
   messageEvents      MessageEvent[]
   dailyMetrics       DailyMetric[]
   notifications      SystemNotification[]
+  radarDestinations  RadarDestination[]
+  radarKnownGroups   RadarKnownGroup[]
 
   @@index([status])
   @@map("accounts")
@@ -1931,4 +1933,256 @@ model FlowRunStep {
 
   @@index([runId, createdAt])
   @@map("flow_run_steps")
+}
+
+// ─── Radar de Ofertas ────────────────────────────────────────────────────────
+
+/// Configuração global (linha única, id = 'default'). Tudo editável no painel.
+model RadarSettings {
+  id                 String   @id @default("default")
+  /// Pausa geral: nada é publicado enquanto estiver ligada.
+  paused             Boolean  @default(false)
+  minIntervalMinutes Int      @default(10) @map("min_interval_minutes")
+  maxPerHour         Int      @default(2) @map("max_per_hour")
+  maxPerDay          Int      @default(30) @map("max_per_day")
+  /// Janela permitida, em minutos desde 00:00 no fuso abaixo (0–1440; 0 e 1440 = o dia todo).
+  allowedStartMin    Int      @default(480) @map("allowed_start_min")
+  allowedEndMin      Int      @default(1320) @map("allowed_end_min")
+  timezone           String   @default("America/Sao_Paulo")
+  /// Tentativas de envio por publicação antes de marcar como falha.
+  maxAttempts        Int      @default(3) @map("max_attempts")
+  retryDelayMinutes  Int      @default(15) @map("retry_delay_minutes")
+  /// Dados de preço mais velhos que isso não são publicados (precisam ser confirmados de novo).
+  maxDataAgeMinutes  Int      @default(180) @map("max_data_age_minutes")
+  /// Não repete o mesmo produto no mesmo nicho dentro deste prazo (a menos que o preço caia mais).
+  dedupeDays         Int      @default(7) @map("dedupe_days")
+  messageTemplate    String   @default("✨ {{produto}}\n\n💰 De: {{preco_anterior}}\n🔥 Por: {{preco_atual}}\n😱 {{desconto}}% OFF\n\n🏷️ OFERTA DISPONÍVEL!\n\n👇 ACESSE AQUI:\n{{link}}\n\n⚠️ Preço e disponibilidade podem mudar sem aviso.") @map("message_template")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("radar_settings")
+}
+
+model RadarNiche {
+  id                  String   @id @default(uuid()) @db.Uuid
+  name                String
+  slug                String   @unique
+  /// Cor de destaque do nicho (#rrggbb).
+  color               String   @default("#22d3ee")
+  enabled             Boolean  @default(true)
+  paused              Boolean  @default(false)
+  /// Termos de busca; também exigidos no título quando requireKeywordMatch.
+  keywords            String[]
+  excludeKeywords     String[] @map("exclude_keywords")
+  requireKeywordMatch Boolean  @default(true) @map("require_keyword_match")
+  categories          String[]
+  allowedConditions   String[] @map("allowed_conditions")
+  blockedSellers      String[] @map("blocked_sellers")
+  minDiscountPct      Decimal  @default(20) @map("min_discount_pct") @db.Decimal(5, 2)
+  minPriceCents       Int?     @map("min_price_cents")
+  maxPriceCents       Int?     @map("max_price_cents")
+  /// Máximo de ofertas aprovadas aguardando publicação neste nicho.
+  maxSelected         Int?     @map("max_selected")
+  /// Aprova sozinho as ofertas que passam em todas as regras (senão, aguardam sua aprovação).
+  autoApprove         Boolean  @default(false) @map("auto_approve")
+  messageTemplate     String?  @map("message_template")
+  /// Limites próprios do nicho (vazio = só valem os globais).
+  minIntervalMinutes  Int?     @map("min_interval_minutes")
+  maxPerHour          Int?     @map("max_per_hour")
+  maxPerDay           Int?     @map("max_per_day")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  destinations RadarDestination[]
+  offers       RadarOffer[]
+  products     RadarProduct[]
+
+  @@map("radar_niches")
+}
+
+enum RadarDestinationKind {
+  GROUP
+  CHANNEL
+}
+
+model RadarDestination {
+  id                 String               @id @default(uuid()) @db.Uuid
+  nicheId            String               @map("niche_id") @db.Uuid
+  kind               RadarDestinationKind
+  accountId          String               @map("account_id") @db.Uuid
+  name               String
+  /// Endereço no WhatsApp (…@g.us ou …@newsletter). Vazio até ser resolvido.
+  jid                String?
+  /// Código do convite do canal (para resolver o endereço).
+  inviteCode         String?              @map("invite_code")
+  enabled            Boolean              @default(true)
+  paused             Boolean              @default(false)
+  /// Preenchido na primeira publicação realmente concluída (ou ao resolver o canal).
+  verifiedAt         DateTime?            @map("verified_at")
+  lastError          String?              @map("last_error")
+  minIntervalMinutes Int?                 @map("min_interval_minutes")
+  maxPerHour         Int?                 @map("max_per_hour")
+  maxPerDay          Int?                 @map("max_per_day")
+  createdAt          DateTime             @default(now()) @map("created_at")
+  updatedAt          DateTime             @updatedAt @map("updated_at")
+
+  niche   RadarNiche  @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  account Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  posts   RadarPost[]
+
+  @@unique([accountId, jid])
+  @@index([nicheId])
+  @@map("radar_destinations")
+}
+
+/// Grupos que a instância enxerga (preenchido pelo gateway ao sincronizar).
+model RadarKnownGroup {
+  id           String   @id @default(uuid()) @db.Uuid
+  accountId    String   @map("account_id") @db.Uuid
+  jid          String
+  name         String
+  participants Int      @default(0)
+  syncedAt     DateTime @default(now()) @map("synced_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, jid])
+  @@map("radar_known_groups")
+}
+
+model RadarProduct {
+  id                 String   @id @default(uuid()) @db.Uuid
+  nicheId            String   @map("niche_id") @db.Uuid
+  /// 'manual' (cadastrado/importado por você) ou o código de uma fonte (ex.: 'mercadolivre').
+  source             String
+  externalId         String   @map("external_id")
+  title              String
+  imageUrl           String?  @map("image_url")
+  url                String
+  priceCents         Int?     @map("price_cents")
+  previousPriceCents Int?     @map("previous_price_cents")
+  currency           String   @default("BRL")
+  category           String?
+  sellerName         String?  @map("seller_name")
+  condition          String?
+  /// Quando o preço foi conferido pela última vez.
+  fetchedAt          DateTime @default(now()) @map("fetched_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  niche  RadarNiche           @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  links  RadarAffiliateLink[]
+  offers RadarOffer[]
+
+  @@unique([nicheId, source, externalId])
+  @@index([nicheId, createdAt])
+  @@map("radar_products")
+}
+
+/// Link de afiliado cadastrado/importado por você para o produto.
+model RadarAffiliateLink {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  url       String
+  label     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  product RadarProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("radar_affiliate_links")
+}
+
+enum RadarOfferStatus {
+  PENDING_REVIEW // passou nas regras, aguarda sua aprovação
+  APPROVED // pode ser publicada
+  REJECTED // não atende às regras ou foi rejeitada por você
+  BLOCKED // informação insuficiente ou divergente
+  NEEDS_LINK // falta o link de afiliado
+  EXPIRED // dados velhos ou promoção encerrada
+}
+
+model RadarOffer {
+  id                 String           @id @default(uuid()) @db.Uuid
+  productId          String           @map("product_id") @db.Uuid
+  nicheId            String           @map("niche_id") @db.Uuid
+  status             RadarOfferStatus @default(PENDING_REVIEW)
+  /// Calculado só com preço anterior confiável; null quando não dá para calcular.
+  discountPct        Decimal?         @map("discount_pct") @db.Decimal(6, 2)
+  priceCents         Int?             @map("price_cents")
+  previousPriceCents Int?             @map("previous_price_cents")
+  /// Motivos e dados usados na validação (para o histórico).
+  validation         Json             @default("{}")
+  affiliateLinkId    String?          @map("affiliate_link_id") @db.Uuid
+  messageOverride    String?          @map("message_override")
+  /// produto + nicho + preço: a mesma oferta não é criada duas vezes.
+  dedupeKey          String           @unique @map("dedupe_key")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  product RadarProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  niche   RadarNiche   @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  posts   RadarPost[]
+
+  @@index([nicheId, status])
+  @@map("radar_offers")
+}
+
+enum RadarPostStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  CANCELED
+  /// Destino sem suporte técnico/autorização: preparada para publicação manual assistida.
+  MANUAL
+}
+
+/// Uma publicação = uma oferta em um destino. É a fila persistente.
+model RadarPost {
+  id                String          @id @default(uuid()) @db.Uuid
+  offerId           String          @map("offer_id") @db.Uuid
+  destinationId     String          @map("destination_id") @db.Uuid
+  status            RadarPostStatus @default(QUEUED)
+  scheduledFor      DateTime        @default(now()) @map("scheduled_for")
+  nextAttemptAt     DateTime        @default(now()) @map("next_attempt_at")
+  attempts          Int             @default(0)
+  /// Início do envio (conta para os limites enquanto SENDING/SENT).
+  sendStartedAt     DateTime?       @map("send_started_at")
+  sentAt            DateTime?       @map("sent_at")
+  providerMessageId String?         @map("provider_message_id")
+  /// Texto exato montado na hora de enfileirar (é o que será enviado).
+  messageText       String          @map("message_text")
+  error             String?
+  /// Por que está esperando (limite, pausa, janela…); só informativo.
+  waitingReason     String?         @map("waiting_reason")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  offer       RadarOffer       @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  destination RadarDestination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  /// Idempotência: a mesma oferta nunca entra duas vezes no mesmo destino.
+  @@unique([offerId, destinationId])
+  @@index([status, nextAttemptAt])
+  @@index([destinationId, sendStartedAt])
+  @@map("radar_posts")
+}
+
+/// Histórico e logs de tudo que acontece no Radar.
+model RadarEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  kind      String
+  nicheId   String?  @map("niche_id") @db.Uuid
+  productId String?  @map("product_id") @db.Uuid
+  offerId   String?  @map("offer_id") @db.Uuid
+  postId    String?  @map("post_id") @db.Uuid
+  message   String
+  details   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([offerId])
+  @@index([kind, createdAt])
+  @@map("radar_events")
 }

@@ -53,6 +53,14 @@ export class FakeConn implements WaConnection {
   sendError: Error | null = null;
   presences: { jid: string; state: string }[] = [];
   presenceError: Error | null = null;
+  groups: { jid: string; name: string; participants: number }[] = [];
+  channels: Record<string, { jid: string; name: string }> = {};
+  async listGroups() {
+    return this.groups;
+  }
+  async resolveChannel(invite: string) {
+    return this.channels[invite] ?? null;
+  }
   async sendPresence(jid: string, state: 'composing' | 'recording' | 'paused') {
     if (this.presenceError) throw this.presenceError;
     this.presences.push({ jid, state });

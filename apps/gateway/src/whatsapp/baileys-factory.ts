@@ -200,6 +200,20 @@ export class BaileysFactory implements ConnectionFactory {
 
     return {
       requestPairingCode: (phoneDigits) => sock.requestPairingCode(phoneDigits),
+      listGroups: async () => {
+        const all = await sock.groupFetchAllParticipating();
+        return Object.values(all).map((g) => ({
+          jid: g.id,
+          name: g.subject ?? g.id,
+          participants: g.participants?.length ?? g.size ?? 0,
+        }));
+      },
+      resolveChannel: async (invite) => {
+        const code = invite.replace(/^.*whatsapp\.com\/channel\//i, '').replace(/[/?#].*$/, '');
+        const meta = await sock.newsletterMetadata('invite', code);
+        if (!meta?.id) return null;
+        return { jid: meta.id, name: meta.name ?? meta.thread_metadata?.name ?? meta.id };
+      },
       sendPresence: async (jid, state) => {
         await sock.sendPresenceUpdate(state, jid);
       },

@@ -163,6 +163,26 @@ export class SessionManager {
     }
   }
 
+  /** Grupos da instância conectada (Radar de Ofertas). */
+  listGroups(accountId: string) {
+    return this.serial(accountId, async () => {
+      const s = this.sessions.get(accountId);
+      if (!s?.open || !s.conn) throw new NotConnectedError();
+      if (!s.conn.listGroups) throw new Error('Esta conexão não permite listar grupos.');
+      return s.conn.listGroups();
+    });
+  }
+
+  /** Resolve um canal pelo convite (Radar de Ofertas). */
+  resolveChannel(accountId: string, invite: string) {
+    return this.serial(accountId, async () => {
+      const s = this.sessions.get(accountId);
+      if (!s?.open || !s.conn) throw new NotConnectedError();
+      if (!s.conn.resolveChannel) throw new Error('Esta conexão não permite consultar canais.');
+      return s.conn.resolveChannel(invite);
+    });
+  }
+
   /** Foto de perfil (miniatura) de uma conversa existente. Null se não houver ou for privada. */
   profilePicture(accountId: string, jid: string): Promise<string | null> {
     return this.serial(accountId, async () => {

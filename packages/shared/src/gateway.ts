@@ -21,6 +21,12 @@ export type GatewayCommand =
   | { type: 'send-reply'; accountId: string; messageId: string }
   /** Envio de um item entregável já liberado (aprovação e pagamento conferidos pela API/worker). */
   | { type: 'send-delivery'; accountId: string; deliveryId: string }
+  /** Publicação do Radar de Ofertas em grupo ou canal (já reservada e conferida pelo worker). */
+  | { type: 'send-radar-post'; accountId: string; postId: string }
+  /** Lê os grupos da instância e grava em radar_known_groups. */
+  | { type: 'radar-sync-groups'; accountId: string }
+  /** Resolve o endereço de um canal a partir do convite e grava no destino. */
+  | { type: 'radar-resolve-channel'; accountId: string; destinationId: string }
   /** "Digitando…" enquanto o agente gera a resposta (somente durante a geração real). */
   | {
       type: 'send-presence';

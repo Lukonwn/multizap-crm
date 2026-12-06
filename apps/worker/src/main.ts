@@ -26,6 +26,7 @@ import {
 import { Queue } from 'bullmq';
 import { cipherFromEnv, type CredentialCipher } from '@multizap/shared/crypto';
 import { FlowRunner } from '@multizap/flows';
+import { PublishingEngine } from '@multizap/radar';
 import { createFlowSender } from './flows/sender';
 import {
   AmploPayAdapter,
@@ -213,6 +214,26 @@ const flowRunner = new FlowRunner({
   defaultCustomerEmail: process.env.PAYMENTS_CUSTOMER_EMAIL,
   log,
 });
+// Radar de Ofertas: a cada 15 s reserva o que pode sair agora (todos os limites) e entrega ao gateway.
+const radarEngine = new PublishingEngine({
+  prisma,
+  dispatch: async (p) => {
+    await gatewayQueue.add(
+      'send-radar-post',
+      { type: 'send-radar-post', accountId: p.accountId, postId: p.id },
+      { jobId: `radar-${p.id}-${Date.now()}` },
+    );
+  },
+});
+const radarTimer = setInterval(
+  () =>
+    void radarEngine
+      .tick()
+      .catch((err: unknown) => log('Falha no ciclo do Radar de Ofertas', { err: String(err) })),
+  15_000,
+);
+radarTimer.unref();
+
 const flowTimer = setInterval(
   () =>
     void flowRunner

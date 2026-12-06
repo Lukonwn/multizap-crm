@@ -228,6 +228,37 @@ export const useRadarOffers = (q: Record<string, string | number | undefined>) =
       ),
     refetchInterval: 15_000,
   });
+export interface RadarBankItem {
+  id: string;
+  nicheId: string;
+  nicheName: string;
+  nicheColor: string;
+  title: string;
+  imageUrl: string | null;
+  url: string;
+  category: string | null;
+  priceCents: number | null;
+  previousPriceCents: number | null;
+  priceCheckedAt: string;
+  affiliateUrl: string | null;
+  publishedCount: number;
+  lastPublishedAt: string | null;
+  lastDestinations: string[];
+  currentOffer: {
+    id: string;
+    status: OfferStatus;
+    reasons: { code: string; message: string }[];
+  } | null;
+}
+export const useRadarBank = (q: Record<string, string | number | undefined>) =>
+  useQuery({
+    queryKey: key('bank', q),
+    queryFn: () =>
+      api<{ total: number; pageSize: number; items: RadarBankItem[] }>(
+        `/radar/bank?${toQueryString(q)}`,
+      ),
+  });
+
 export const useRadarPosts = (status?: string) =>
   useQuery({
     queryKey: key('posts', status),

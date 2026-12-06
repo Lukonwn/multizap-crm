@@ -682,3 +682,37 @@ describe('programar tudo', () => {
     expect(ok.length).toBeLessThan(3);
   });
 });
+
+describe('republicar do banco de ofertas', () => {
+  it('mesmo preço só volta depois do prazo anti-repetição, em nova rodada, sem mexer no histórico', async () => {
+    const id = await approved();
+    await pub.enqueue(id, [group.id]);
+    await pub.tick();
+    const post = await prisma.radarPost.findFirstOrThrow({ where: { offerId: id } });
+    await finish(post.id);
+    const offerRow = await prisma.radarOffer.findUniqueOrThrow({ where: { id } });
+
+    // logo depois: repetição bloqueada
+    const early = await discovery.confirmPrice(offerRow.productId, {
+      priceCents: 8000,
+      previousPriceCents: 10000,
+    });
+    const rejected = await prisma.radarOffer.findUniqueOrThrow({ where: { id: early.offerId } });
+    expect(rejected.status).toBe('REJECTED');
+    expect(rejected.id).not.toBe(id);
+
+    // depois do prazo (7 dias): nova oferta, histórico da primeira intacto
+    t = new Date(t.getTime() + 8 * 86_400_000);
+    const later = await discovery.confirmPrice(offerRow.productId, {
+      priceCents: 8000,
+      previousPriceCents: 10000,
+    });
+    const again = await prisma.radarOffer.findUniqueOrThrow({ where: { id: later.offerId } });
+    expect(again.status).toBe('PENDING_REVIEW');
+    expect(again.id).not.toBe(id);
+    expect(await prisma.radarPost.count({ where: { offerId: id, status: 'SENT' } })).toBe(1);
+    await intel.decide(again.id, 'approve');
+    const q = await pub.enqueue(again.id, [group.id]);
+    expect(q.created).toHaveLength(1);
+  });
+});

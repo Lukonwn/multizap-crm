@@ -574,6 +574,156 @@ export async function radarRoutes(app: FastifyInstance) {
     return r;
   });
 
+  // ─── Banco de ofertas (produtos guardados, para republicar) ───────────
+
+  app.get('/radar/bank', auth, async (req) => {
+    const q = parse(
+      z.object({
+        nicheId: z.string().uuid().optional(),
+        q: z.string().trim().max(120).optional(),
+        sort: z.enum(['recent', 'oldest', 'most', 'never']).default('recent'),
+        page: z.coerce.number().int().min(1).default(1),
+      }),
+      req.query,
+    );
+    const where: Prisma.RadarProductWhereInput = {
+      ...(q.nicheId && { nicheId: q.nicheId }),
+      ...(q.q && { title: { contains: q.q, mode: 'insensitive' as const } }),
+      ...(q.sort === 'never' && { offers: { none: { posts: { some: { status: 'SENT' } } } } }),
+    };
+    const BANK_PAGE = 24;
+    const rows = await prisma.radarProduct.findMany({
+      where,
+      include: {
+        niche: { select: { name: true, color: true } },
+        links: { where: { active: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+        offers: {
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            status: true,
+            validation: true,
+            posts: {
+              where: { status: 'SENT' },
+              select: { sentAt: true, destination: { select: { name: true, kind: true } } },
+            },
+          },
+        },
+      },
+    });
+    const items = rows.map((p) => {
+      const sent = p.offers.flatMap((o) => o.posts).filter((x) => x.sentAt);
+      const times = sent.map((x) => x.sentAt!.getTime());
+      const current = p.offers[0];
+      return {
+        id: p.id,
+        nicheId: p.nicheId,
+        nicheName: p.niche.name,
+        nicheColor: p.niche.color,
+        title: p.title,
+        imageUrl: p.imageUrl,
+        url: p.url,
+        category: p.category,
+        priceCents: p.priceCents,
+        previousPriceCents: p.previousPriceCents,
+        priceCheckedAt: p.fetchedAt.toISOString(),
+        affiliateUrl: p.links[0]?.url ?? null,
+        publishedCount: new Set(p.offers.filter((o) => o.posts.length).map((o) => o.id)).size,
+        lastPublishedAt: times.length ? new Date(Math.max(...times)).toISOString() : null,
+        lastDestinations: [...new Set(sent.map((x) => x.destination.name))].slice(0, 3),
+        currentOffer: current
+          ? {
+              id: current.id,
+              status: current.status,
+              reasons:
+                (current.validation as { reasons?: { code: string; message: string }[] }).reasons ??
+                [],
+            }
+          : null,
+      };
+    });
+    const last = (x: { lastPublishedAt: string | null }) =>
+      x.lastPublishedAt ? Date.parse(x.lastPublishedAt) : 0;
+    items.sort((a, b) =>
+      q.sort === 'oldest'
+        ? (last(a) || Infinity) - (last(b) || Infinity)
+        : q.sort === 'most'
+          ? b.publishedCount - a.publishedCount
+          : last(b) - last(a),
+    );
+    return {
+      total: items.length,
+      pageSize: BANK_PAGE,
+      items: items.slice((q.page - 1) * BANK_PAGE, q.page * BANK_PAGE),
+    };
+  });
+
+  app.post('/radar/bank/republish', auth, async (req) => {
+    const body = parse(
+      z.object({
+        approve: z.boolean().default(true),
+        items: z
+          .array(
+            z.object({
+              productId: z.string().uuid(),
+              /** Só é aceito com preço reconfirmado por você. */
+              priceCents: z.number().int().min(1),
+              previousPriceCents: z.number().int().min(1).nullish(),
+              affiliateUrl: z.string().trim().max(2000).nullish(),
+            }),
+          )
+          .min(1)
+          .max(100),
+      }),
+      req.body,
+    );
+    const results: {
+      productId: string;
+      ok: boolean;
+      status?: string;
+      reason?: string;
+      error?: string;
+    }[] = [];
+    for (const it of body.items) {
+      try {
+        if (it.affiliateUrl) await wrap(affiliate.attach(it.productId, it.affiliateUrl));
+        const r = await wrap(
+          discovery.confirmPrice(it.productId, {
+            priceCents: it.priceCents,
+            previousPriceCents: it.previousPriceCents,
+          }),
+        );
+        let offer = await prisma.radarOffer.findUniqueOrThrow({ where: { id: r.offerId } });
+        if (body.approve && offer.status === 'PENDING_REVIEW') {
+          try {
+            await intel.decide(offer.id, 'approve');
+            offer = await prisma.radarOffer.findUniqueOrThrow({ where: { id: offer.id } });
+          } catch {
+            /* continua pendente de aprovação manual */
+          }
+        }
+        const reasons = (offer.validation as { reasons?: { message: string }[] }).reasons ?? [];
+        results.push({
+          productId: it.productId,
+          ok: true,
+          status: offer.status,
+          reason: reasons[0]?.message,
+        });
+      } catch (e) {
+        results.push({
+          productId: it.productId,
+          ok: false,
+          error: e instanceof Error ? e.message : 'Erro.',
+        });
+      }
+    }
+    await note(req, 'radar.bank_republish', 'bulk', {
+      total: body.items.length,
+      ok: results.filter((r) => r.ok).length,
+    });
+    return { results };
+  });
+
   // ─── Fila ──────────────────────────────────────────────────────────────
 
   app.get('/radar/posts', auth, async (req) => {

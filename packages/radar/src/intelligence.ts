@@ -195,7 +195,24 @@ export class DealIntelligenceEngine {
       }
     }
 
-    const dedupeKey = `${niche.id}:${product.id}:${product.priceCents ?? 0}`;
+    // Mesmo produto e preço já publicado antes (fora do prazo anti-repetição): nova "rodada" da oferta,
+    // para poder republicar sem mexer no histórico da anterior.
+    const baseKey = `${niche.id}:${product.id}:${product.priceCents ?? 0}`;
+    const rounds = await this.prisma.radarOffer.findMany({
+      where: {
+        productId: product.id,
+        OR: [{ dedupeKey: baseKey }, { dedupeKey: { startsWith: `${baseKey}:r` } }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 1,
+      include: { posts: { where: { status: { in: ['SENT', 'SENDING'] } }, take: 1 } },
+    });
+    const latest = rounds[0];
+    let dedupeKey = latest?.dedupeKey ?? baseKey;
+    if (latest?.posts.length) {
+      const n = Number(/:r(\d+)$/.exec(latest.dedupeKey)?.[1] ?? 0) + 1;
+      dedupeKey = `${baseKey}:r${n}`;
+    }
     const snapshot = {
       reasons,
       checkedAt: this.now().toISOString(),

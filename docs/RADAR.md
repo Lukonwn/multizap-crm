@@ -24,3 +24,10 @@ Intervalo mínimo (padrão 10 min), máximo por hora (2), por dia (30, teto), ho
 - Busca automática no Mercado Livre (aguarda documentação oficial e credenciais).
 - Envio para canais e listagem de grupos não foram testados em WhatsApp real.
 - Cliques, vendas e comissões: indisponíveis.
+
+## Importação, programação e banco (atualização)
+
+- **Importar em lote:** uma oferta por linha; links (afiliado/anúncio/imagem), valores e nome são reconhecidos pelo conteúdo. Sem foto a oferta fica bloqueada.
+- **Programar tudo:** mostra a previsão e, ao confirmar, distribui as ofertas aprovadas na fila respeitando intervalo, limites por hora/dia e horário permitido. Ofertas cujo horário passaria da idade máxima do preço ficam de fora, com aviso (aumente o prazo em Limites).
+- **Banco:** todo produto cadastrado fica guardado com histórico de publicações. Republicar exige reconfirmar o preço (marca "Preço conferido hoje"); o mesmo produto/preço só volta depois do prazo anti-repetição, como nova rodada da oferta, sem alterar o histórico anterior.
+- Links de afiliado não são tratados como expirados: a janela de 24 h do programa é de atribuição por clique, não validade do link.

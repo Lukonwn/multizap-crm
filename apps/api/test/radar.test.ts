@@ -198,6 +198,29 @@ describe('Radar API', () => {
     expect((await send('POST', '/radar/schedule', {})).statusCode).toBe(409);
   });
 
+  it('banco de ofertas: lista com histórico e republica só com preço reconfirmado', async () => {
+    const { nicheId } = await seed();
+    const add = await send('POST', '/radar/products', product(nicheId));
+    const offer = add.json().offer;
+    await send('POST', `/radar/products/${offer.product.id}/links`, { url: 'https://meli.la/abc' });
+    const bank = await get(`/radar/bank?nicheId=${nicheId}`);
+    expect(bank.json().items).toHaveLength(1);
+    expect(bank.json().items[0].publishedCount).toBe(0);
+    expect((await get('/radar/bank?sort=never')).json().items).toHaveLength(1);
+
+    const bad = await send('POST', '/radar/bank/republish', {
+      items: [{ productId: offer.product.id }],
+    });
+    expect(bad.statusCode).toBe(400);
+    const ok = await send('POST', '/radar/bank/republish', {
+      items: [{ productId: offer.product.id, priceCents: 7500, previousPriceCents: 10000 }],
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().results[0]).toMatchObject({ ok: true, status: 'APPROVED' });
+    const fresh = await prisma.radarProduct.findUniqueOrThrow({ where: { id: offer.product.id } });
+    expect(fresh.priceCents).toBe(7500);
+  });
+
   it('painel responde sem números inventados', async () => {
     await seed();
     const r = await get('/radar/dashboard');

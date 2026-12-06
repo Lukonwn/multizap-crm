@@ -24,6 +24,7 @@ import {
 } from '@/lib/radar';
 import { Textarea } from '@/components/ai/textarea';
 import { ImportBatch } from './import-modal';
+import { ScheduleAll } from './schedule-modal';
 import { OFFER_LABEL, KindLabel, NicheDot, OfferBadge, PostBadge, errMsg } from './common';
 
 const toCents = (v: string) => {
@@ -375,6 +376,7 @@ export function RadarOffersTab() {
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const q = useRadarOffers({ ...f, page });
   const open = q.data?.items.find((o) => o.id === openId);
@@ -426,7 +428,10 @@ export function RadarOffersTab() {
         <div className="w-44">
           <Input aria-label="Buscar" placeholder="Buscar produto" value={f.q} onChange={set('q')} />
         </div>
-        <Button className="ml-auto" variant="secondary" onClick={() => setImporting(true)}>
+        <Button className="ml-auto" variant="secondary" onClick={() => setScheduling(true)}>
+          Programar tudo
+        </Button>
+        <Button variant="secondary" onClick={() => setImporting(true)}>
           Importar em lote
         </Button>
         <Button onClick={() => setAdding(true)}>
@@ -493,6 +498,7 @@ export function RadarOffersTab() {
           </Button>
         </div>
       )}
+      {scheduling && <ScheduleAll onClose={() => setScheduling(false)} />}
       {importing && <ImportBatch onClose={() => setImporting(false)} />}
       {adding && <AddProduct onClose={() => setAdding(false)} />}
       {open && <OfferDetail offer={open} onClose={() => setOpenId(null)} />}

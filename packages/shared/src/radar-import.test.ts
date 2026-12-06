@@ -49,4 +49,16 @@ describe('parseRadarImport', () => {
   it('titleFromUrl sem trecho descritivo devolve null', () => {
     expect(titleFromUrl('https://meli.la/abc')).toBeNull();
   });
+
+  it('reconhece a imagem pelo endereço e não a confunde com o link do anúncio', () => {
+    const [r] = parseRadarImport(
+      'Perfume X 70 100 https://http2.mlstatic.com/D_NQ_1.jpg https://meli.la/a https://produto.mercadolivre.com.br/MLB-1-x',
+    );
+    expect(r).toMatchObject({
+      ok: true,
+      imageUrl: 'https://http2.mlstatic.com/D_NQ_1.jpg',
+      affiliateUrl: 'https://meli.la/a',
+      url: 'https://produto.mercadolivre.com.br/MLB-1-x',
+    });
+  });
 });

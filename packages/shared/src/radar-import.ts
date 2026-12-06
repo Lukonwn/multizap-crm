@@ -11,6 +11,7 @@ export interface RadarImportRow {
   title: string | null;
   url: string | null;
   affiliateUrl: string | null;
+  imageUrl: string | null;
   priceCents: number | null;
   previousPriceCents: number | null;
   titleGuessed: boolean;
@@ -30,6 +31,15 @@ export function parseMoneyToCents(raw: string): number | null {
   const n = Number(s);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round(n * 100);
+}
+
+export function isImageUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /\.(jpe?g|png|webp)$/i.test(u.pathname) || /(^|\.)mlstatic\.com$/.test(u.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function isAffiliateLink(url: string): boolean {
@@ -87,8 +97,10 @@ export function parseRadarImport(text: string, max = 100): RadarImportRow[] {
         else words.push(p);
       }
     }
-    const affiliate = urls.find(isAffiliateLink) ?? null;
-    const product = urls.find((u) => u !== affiliate) ?? null;
+    const image = urls.find(isImageUrl) ?? null;
+    const links = urls.filter((u) => u !== image);
+    const affiliate = links.find(isAffiliateLink) ?? null;
+    const product = links.find((u) => u !== affiliate) ?? null;
     const url = product ?? affiliate;
     let title = words.join(' ').trim() || null;
     let titleGuessed = false;
@@ -98,7 +110,7 @@ export function parseRadarImport(text: string, max = 100): RadarImportRow[] {
       if (titleGuessed) warnings.push('Nome deduzido do endereço do anúncio — confira.');
     }
     if (!url) problems.push('Falta o link do anúncio.');
-    if (urls.length > 2)
+    if (links.length > 2)
       problems.push('Há links demais na linha (use um do anúncio e um de afiliado).');
     if (!title) problems.push('Falta o nome do produto.');
     if (money.length === 0) problems.push('Falta o preço atual.');
@@ -107,6 +119,7 @@ export function parseRadarImport(text: string, max = 100): RadarImportRow[] {
     const previousPriceCents = money[1] ?? null;
     if (priceCents && previousPriceCents && previousPriceCents <= priceCents)
       warnings.push('Preço anterior não é maior que o atual: sem desconto.');
+    if (!image) warnings.push('Sem imagem: a oferta ficará bloqueada até ter a foto do produto.');
     if (!affiliate) warnings.push('Sem link de afiliado: a oferta ficará aguardando o link.');
     if (!previousPriceCents)
       warnings.push('Sem preço anterior: o desconto não pode ser calculado.');
@@ -115,6 +128,7 @@ export function parseRadarImport(text: string, max = 100): RadarImportRow[] {
       title,
       url,
       affiliateUrl: affiliate,
+      imageUrl: image,
       priceCents,
       previousPriceCents,
       titleGuessed,

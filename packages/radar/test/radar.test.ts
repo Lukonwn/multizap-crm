@@ -12,6 +12,8 @@ import {
   failPost,
   getSettings,
   markPostSent,
+  planSlots,
+  scheduleAll,
   updateSettings,
 } from '../src';
 
@@ -585,5 +587,98 @@ describe('painel e histórico', () => {
       ]),
     );
     expect((await getSettings(prisma)).maxPerDay).toBe(1);
+  });
+});
+
+describe('programar tudo', () => {
+  const S = {
+    minIntervalMinutes: 10,
+    maxPerHour: 2,
+    maxPerDay: 30,
+    allowedStartMin: 0,
+    allowedEndMin: 0,
+    timezone: 'America/Sao_Paulo',
+  };
+
+  it('planSlots: intervalo, limite por hora e ordem', () => {
+    const now = new Date(T0);
+    const slots = planSlots(4, [], S, now).map((d) => d!.toISOString());
+    const ms = slots.map((x) => new Date(x).getTime());
+    for (let i = 1; i < ms.length; i++)
+      expect(ms[i]! - ms[i - 1]!).toBeGreaterThanOrEqual(10 * 60_000);
+    // no máximo 2 por hora
+    expect(ms[2]! - ms[0]!).toBeGreaterThanOrEqual(60 * 60_000);
+  });
+
+  it('planSlots: respeita horário permitido e teto diário (empurra para o dia seguinte)', () => {
+    const now = new Date('2026-12-08T22:00:00Z'); // 19:00 em São Paulo
+    const s = {
+      ...S,
+      allowedStartMin: 8 * 60,
+      allowedEndMin: 20 * 60,
+      maxPerHour: 100,
+      maxPerDay: 2,
+    };
+    const slots = planSlots(3, [], s, now);
+    const hours = slots.map((d) =>
+      Number(
+        new Intl.DateTimeFormat('en-GB', {
+          timeZone: s.timezone,
+          hour: '2-digit',
+          hourCycle: 'h23',
+        }).format(d!),
+      ),
+    );
+    expect(hours.every((h) => h >= 8 && h < 20)).toBe(true);
+    const day = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: s.timezone }).format(d);
+    expect(day(slots[2]!)).not.toBe(day(slots[0]!));
+  });
+
+  it('planSlots: considera o que já está na fila', () => {
+    const now = new Date(T0);
+    const busy = [new Date(now.getTime() + 5 * 60_000)];
+    const [a] = planSlots(1, busy, S, now);
+    expect(Math.abs(a!.getTime() - busy[0]!.getTime())).toBeGreaterThanOrEqual(10 * 60_000);
+  });
+
+  it('enfileira só ofertas aprovadas, uma por vez, e não duplica ao repetir', async () => {
+    await updateSettings(prisma, {
+      minIntervalMinutes: 10,
+      maxPerHour: 2,
+      maxPerDay: 30,
+      maxDataAgeMinutes: 1440,
+    });
+    const a = await approved();
+    const b = await approved();
+    await offer(); // pendente: fica de fora
+    const r = await scheduleAll(prisma, pub, {}, t);
+    expect(r.scheduled).toBe(2);
+    const posts = await prisma.radarPost.findMany({ orderBy: { scheduledFor: 'asc' } });
+    expect([...new Set(posts.map((p) => p.offerId))]).toEqual([a, b]);
+    expect(
+      posts[2]!.scheduledFor.getTime() - posts[0]!.scheduledFor.getTime(),
+    ).toBeGreaterThanOrEqual(10 * 60_000);
+    await expect(scheduleAll(prisma, pub, {}, t)).rejects.toMatchObject({
+      code: 'NOTHING_TO_SCHEDULE',
+    });
+  });
+
+  it('avisa e não enfileira o que passa da validade do preço; dryRun não grava', async () => {
+    await updateSettings(prisma, {
+      minIntervalMinutes: 60,
+      maxPerHour: 1,
+      maxPerDay: 30,
+      maxDataAgeMinutes: 90,
+    });
+    await approved();
+    await approved();
+    await approved();
+    const dry = await scheduleAll(prisma, pub, { dryRun: true }, t);
+    expect(await prisma.radarPost.count()).toBe(0);
+    expect(dry.items.filter((i) => i.reason).length).toBeGreaterThan(0);
+    const real = await scheduleAll(prisma, pub, {}, t);
+    const ok = real.items.filter((i) => i.scheduled);
+    expect(await prisma.radarPost.count()).toBe(ok.length * 2); // grupo + canal
+    expect(ok.length).toBeLessThan(3);
   });
 });

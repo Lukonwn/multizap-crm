@@ -6,4 +6,5 @@ export * from './intelligence';
 export * from './discovery';
 export * from './limits';
 export * from './publishing';
+export * from './planner';
 export * from './analytics';

@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ai/textarea';
 import { errMsg } from './common';
 
 const EXAMPLE =
-  'Perfume Exemplo 100ml | R$ 80,00 | R$ 100,00 | https://produto.mercadolivre.com.br/MLB-123-exemplo | https://meli.la/xxxxxxx';
+  'Perfume Exemplo 100ml | R$ 80,00 | R$ 100,00 | https://produto.mercadolivre.com.br/MLB-123-exemplo | https://meli.la/xxxxxxx | https://http2.mlstatic.com/foto.jpg';
 
 export function ImportBatch({ onClose }: { onClose: () => void }) {
   const niches = useRadarNiches();
@@ -30,6 +30,7 @@ export function ImportBatch({ onClose }: { onClose: () => void }) {
           priceCents: r.priceCents,
           previousPriceCents: r.previousPriceCents,
           affiliateUrl: r.affiliateUrl,
+          imageUrl: r.imageUrl,
         })),
       },
     });

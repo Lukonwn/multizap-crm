@@ -181,6 +181,23 @@ describe('Radar API', () => {
     expect(b.ok).toBe(false);
   });
 
+  it('programar tudo: previsão não grava; confirmar enfileira só o que cabe', async () => {
+    const { nicheId, destId } = await seed();
+    await send('PATCH', '/radar/settings', { maxDataAgeMinutes: 1440 });
+    const add = await send('POST', '/radar/products', product(nicheId));
+    const offer = add.json().offer;
+    await send('POST', `/radar/products/${offer.product.id}/links`, { url: 'https://meli.la/abc' });
+    await send('POST', `/radar/offers/${offer.id}/approve`);
+    const dry = await send('POST', '/radar/schedule', { dryRun: true });
+    expect(dry.statusCode).toBe(200);
+    expect(dry.json().items[0].reason).toBeNull();
+    expect(await prisma.radarPost.count()).toBe(0);
+    const real = await send('POST', '/radar/schedule', {});
+    expect(real.json().scheduled).toBe(1);
+    expect(await prisma.radarPost.count({ where: { destinationId: destId } })).toBe(1);
+    expect((await send('POST', '/radar/schedule', {})).statusCode).toBe(409);
+  });
+
   it('painel responde sem números inventados', async () => {
     await seed();
     const r = await get('/radar/dashboard');

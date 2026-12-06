@@ -7,6 +7,7 @@ import {
   DiscoveryEngine,
   PublishingEngine,
   RadarError,
+  scheduleAll,
   dashboard,
   getSettings,
   history,
@@ -39,6 +40,7 @@ const STATUS: Record<string, number> = {
   NOT_SCHEDULABLE: 409,
   NOT_RETRYABLE: 409,
   NOT_MANUAL: 409,
+  NOTHING_TO_SCHEDULE: 409,
 };
 function wrap<T>(p: Promise<T>): Promise<T> {
   return p.catch((e: unknown) => {
@@ -556,6 +558,20 @@ export async function radarRoutes(app: FastifyInstance) {
     );
     await note(req, 'radar.offer_enqueued', id, { created: r.created.length });
     return reply.code(201).send({ ...r, offer: offerDTO(await loadOffer(id)) });
+  });
+
+  app.post('/radar/schedule', auth, async (req) => {
+    const body = parse(
+      z.object({
+        offerIds: z.array(z.string().uuid()).min(1).max(200).optional(),
+        destinationIds: z.array(z.string().uuid()).min(1).max(50).optional(),
+        dryRun: z.boolean().default(false),
+      }),
+      req.body ?? {},
+    );
+    const r = await wrap(scheduleAll(prisma, publishing, body));
+    if (!body.dryRun) await note(req, 'radar.schedule_all', 'bulk', { scheduled: r.scheduled });
+    return r;
   });
 
   // ─── Fila ──────────────────────────────────────────────────────────────
